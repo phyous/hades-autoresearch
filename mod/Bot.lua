@@ -836,7 +836,7 @@ end
 local M = BotMenuState or { lastConfirm = -10, choosing = false }
 BotMenuState = M
 local RarityScore = { Common = 0, Rare = 10, Epic = 20, Heroic = 25, Legendary = 30, Duo = 35 }
-BotSlotScore = BotSlotScore or { Attack = 14, Special = 12, Dash = 9, Cast = 8, Call = 4 }
+BotSlotScore = BotSlotScore or { Special = 16, Dash = 10, Cast = 10, Attack = 7, Call = 4 }  -- kiting bot: the throw (special) is the main damage
 BotGodScore = BotGodScore or { ZeusUpgrade = 8, AresUpgrade = 8, AthenaUpgrade = 7, PoseidonUpgrade = 6,
   ArtemisUpgrade = 6, AphroditeUpgrade = 6, DemeterUpgrade = 5, DionysusUpgrade = 6 }
 
@@ -1085,7 +1085,11 @@ function BotDoorScore(door)
   local t = r.ChosenRewardType or "?"
   local s = BotDoorPrefs[t] or 10
   local hp = CurrentRun.Hero.Health / CurrentRun.Hero.MaxHealth
-  if t == "Shop" then s = s + math.min(CurrentRun.Money, 300) / 10 + (hp < 0.5 and 15 or 0) end
+  if t == "Shop" then s = s + math.min(CurrentRun.Money, 300) / 10 + (hp < 0.6 and 25 or 0) end
+  -- HP economy: the bot reaches bosses drained; value healing much more as HP drops
+  if t == "RoomRewardHealDrop" then s = s + (1 - hp) * 80 end
+  if t == "RoomRewardMaxHealthDrop" then s = s + (1 - hp) * 20 end
+  if r.Name and string.find(r.Name, "Reprieve") then s = s + (1 - hp) * 70 end
   if t == "Story" and hp < 0.5 then s = s + 10 end
   if t == "RoomRewardMaxHealthDrop" and hp < 0.5 then s = s + 10 end
   if r.Name and string.find(r.Name, "Fountain") and hp < 0.7 then s = s + 30 end

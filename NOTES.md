@@ -112,3 +112,7 @@
 - **God Mode chain3 (level 15, 50% DR) reached the Styx hub (69 rooms, 3 bosses incl. Theseus+Asterius)**, then stalled:
   kept exploring tunnels after getting the Satyr Sack, and after talking to Cerberus kept walking to him.
   Fix: hub door score ±300 on D_Boss01 by sack possession; Cerberus done after one talk or 15s.
+- **r25_styx:** **36.2 (best)**, 16/16 beat Fury 1, **7/16 die at the Hydra** (the wall for both tracks). Recorded a
+  Hydra death: entered at 56/150 HP with Death Defiances spent; died to ramping arena lava. HP economy is the issue.
+- **H19 (r26):** HP-aware door scoring (heal drops +(1-hp)*80, reprieve +(1-hp)*70, shop +25 below 60%), special-slot
+  boons first (the throw is the kiting bot's main damage).
