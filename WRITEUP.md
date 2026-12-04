@@ -147,7 +147,18 @@ God Mode yet. The remaining gap is mostly HP economy: the bot arrives at the Hyd
 Death Defiances already spent.
 
 Locked final test (fresh seeds 20000–20031, never used for tuning, current policy, no God Mode):
-FINAL_TEST_PLACEHOLDER
+
+
+| Milestone | Runs (of 32) |
+|---|---|
+| Beat the 1st Fury (Tartarus) | 30 |
+| Beat the Bone Hydra (Asphodel) | 7 |
+| Beat Theseus & Asterius (Elysium) | 2 (the best run reached the Styx tunnels, room 49) |
+| Reached Hades | 0 |
+| **Won** | **0** |
+
+Mean score 43.2 and 24.9 rooms per run, matching the training-seed numbers (42.9 / 25.1), so the policy
+did not overfit the 16 training seeds. The Bone Hydra is where most runs end.
 
 ### Honest list of non-gamepad actions
 | What | Why |
@@ -166,5 +177,7 @@ python3 tools/evaluate.py --name exp --seeds 1000-1015 --workers 5 --sim 3
 python3 tools/godmode_chain.py --chains 4 --sim 3            # God Mode track
 python3 tools/make_video.py out.ts out.mp4 --speed 4 --caption "..."
 ```
-Steam's "Verify integrity of game files" restores the vanilla scripts. Your own save (Profile1) was never
+`tools/uninstall_mod.sh` puts everything back: it restores the vanilla scripts, points the save back
+at Profile1, and moves the bot's Profile2 files into `hades-autoresearch-data/bot-profile`. It has
+already been run. Steam's "Verify integrity of game files" also restores the vanilla scripts. Your own save (Profile1) was never
 written: it was backed up first, and the bot only ever played in Profile2 or in throwaway homes.

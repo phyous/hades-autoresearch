@@ -17,7 +17,7 @@ def lua_val(v):
     if isinstance(v, list): return "{" + ", ".join(lua_val(x) for x in v) + "}"
     raise TypeError(v)
 
-REAL_SAVE_DIR = os.path.expanduser("~/Library/Application Support/Supergiant Games/Hades")
+REAL_SAVE_DIR = os.path.join(DATA, "bot-profile")   # Profile2.sjson (dev boot config) + activeProfile for instances
 
 def prepare_instance(inst, easy_mode=False):
     """Each instance gets its own fake HOME (CFFIXED_USER_HOME) so saves/config never collide."""

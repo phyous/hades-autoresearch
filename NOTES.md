@@ -135,3 +135,8 @@
   Both recorded; video = chain3_seed10306.
 - **Locked final test (no God Mode):** seeds 20000-20031 (fresh; 9000+ were consumed by the God Mode chains), policy =
   current mod/Bot.lua (r29 + lava-safe aim nudges), all episodes recorded, losers deleted.
+- **Locked final test (seeds 20000-20031, no God Mode):** 30/32 beat Fury 1, 7/32 beat the Hydra, 2/32 beat
+  Theseus+Asterius (best: room 49, Styx tunnels), 0 reached Hades, 0 wins. Mean score 43.2 (train 42.9) — no
+  overfit; the Hydra is the main wall.
+- Cleanup: mod uninstalled from the game files, activeProfile restored to Profile1, bot profile moved to
+  hades-autoresearch-data/bot-profile (episode.py reads its config from there).
