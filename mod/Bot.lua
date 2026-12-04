@@ -183,7 +183,7 @@ local function wclass(wn)
   wn = wn or ""
   for _, k in ipairs({ "Lunge", "Charge", "Rush", "Leap", "Ram", "Dash" }) do if string.find(wn, k) then return "lunge" end end
   for _, k in ipairs({ "Whirl", "Whip", "Slam", "Spin", "Swipe", "Melee", "Combo", "Smash" }) do if string.find(wn, k) then return "aoe" end end
-  if string.find(wn, "Lightning") or string.find(wn, "Grenad") or string.find(wn, "Lob") or string.find(wn, "Mortar") or string.find(wn, "Bomb") then return "lob" end
+  if string.find(wn, "Lightning") or string.find(wn, "Splash") or string.find(wn, "Spit") or string.find(wn, "Grenad") or string.find(wn, "Lob") or string.find(wn, "Mortar") or string.find(wn, "Bomb") then return "lob" end
   if string.find(wn, "Beam") then return "beam" end
   return "shot"
 end

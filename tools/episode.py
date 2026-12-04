@@ -19,13 +19,16 @@ def lua_val(v):
 
 REAL_SAVE_DIR = os.path.expanduser("~/Library/Application Support/Supergiant Games/Hades")
 
-def prepare_instance(inst):
+def prepare_instance(inst, easy_mode=False):
     """Each instance gets its own fake HOME (CFFIXED_USER_HOME) so saves/config never collide."""
     idir = os.path.join(DATA, f"inst{inst}")
     sdir = os.path.join(idir, "home", "Library", "Application Support", "Supergiant Games", "Hades")
     os.makedirs(sdir, exist_ok=True)
     for f in ("Profile2.sjson", "activeProfile"):
         subprocess.run(["cp", os.path.join(REAL_SAVE_DIR, f), sdir], check=True)
+    if easy_mode:   # Hades' own God Mode accessibility option
+        cfg = open(os.path.join(sdir, "Profile2.sjson")).read().rstrip().rstrip("}")
+        open(os.path.join(sdir, "Profile2.sjson"), "w").write(cfg + "  EasyMode = true\n}\n")
     os.makedirs(os.path.join(idir, "repl"), exist_ok=True)
     return idir
 
@@ -56,13 +59,14 @@ def merge_cells(events):
             f.write("}\n")
         os.replace(LAVA_LUA + ".tmp", LAVA_LUA)
 
-def run(seed, params, record=None, sim=1.0, max_min=60, log_path=None, quiet=False, keep_on_stall=False, inst=0, install=True, bot_file=None):
+def run(seed, params, record=None, sim=1.0, max_min=60, log_path=None, quiet=False, keep_on_stall=False, inst=0, install=True, bot_file=None, state_file=None, easy_mode=False):
     params = dict(params or {}); params["SimSpeed"] = sim
     flags = {"AutoStart": True, "Seed": seed, "BotParams": params}
     if record: flags["Record"] = record
     if bot_file: flags["BotFile"] = bot_file
+    if state_file: flags["StateFile"] = state_file
     if os.environ.get("HB_DEBUG_INVULN"): flags["DebugInvulnerable"] = True
-    idir = prepare_instance(inst)
+    idir = prepare_instance(inst, easy_mode)
     open(os.path.join(idir, "flags.lua"), "w").write("return " + lua_val(flags) + "\n")
     if install:
         subprocess.run([os.path.join(ROOT, "tools", "install_mod.sh")], check=True, capture_output=True)
