@@ -83,6 +83,39 @@ Tooling: `tools/episode.py` (one episode → JSON), `tools/evaluate.py` (N seeds
 `tools/analyze.py` (damage by source, timing), `tools/search.py` (ratchet random search),
 `tools/repl.py` (live Lua REPL into a running game).
 
+## 5. What the research loop found (selected rounds; full log in `NOTES.md`)
+
+Every round was evaluated on the same 16 training seeds (1000–1015) at 3x sim speed. Score per run =
+rooms reached + 15 per boss cleared + 200 for a win. A rerun of an identical policy (r05 vs r05b) showed
+roughly ±5 points of noise, so decisions also used a steadier metric: damage taken per room.
+
+| Round | Change (hypothesis) | Mean score | Notes |
+|---|---|---|---|
+| r00 | baseline: walk/fight/collect/doors | 13 | 5/7 runs *stalled* (navigation and menu bugs) |
+| r02 | interact-press timing, nav unstick | 24 | 5/8 beat the 1st Fury, then all stalled at the stairs exit |
+| r04 | Rail vs Shield, 16 seeds | 4.9 vs 15.3 | Shield (Aspect of Chaos) kept |
+| r05 | dash at the enemy's *fire* moment (measured: hits land ~0.05 s after fire) | 20 | first big combat gain |
+| r10 | **block removed** (it had doubled Tartarus damage/room, 13 → 29) + kiting | 19 | Tartarus damage/room 15 |
+| r12 | weapon-class threat rules for the Furies | 28 | 13/16 beat the 1st Fury |
+| r14–r17 | learned lava maps + A* over cells the hero has safely stood on | 31–33 | out-of-combat lava damage eliminated |
+| r20 | interaction / exit fallbacks | 35 | 16 boss kills in 16 runs |
+| r22 | aggro stalemate fixes | 31 | **first no-assist runs reach Elysium** |
+| r25 | Styx hub logic (Satyr Sack → Cerberus) | 36 | 7/16 die at the Bone Hydra |
+
+Things that only showed up through instrumentation:
+- **Dash timing.** Logging every hit's time relative to the enemy's windup and fire showed the bot
+  dashed about 0.3 s too early, so its invulnerability frames had ended before the hit landed.
+- **The Shield block hurt more than it helped.** Standing still to block let melee enemies hit from
+  behind.
+- **Asphodel lava damage was mostly taken outside combat** (1,815 of about 3,500 damage came from
+  walking to the exit), because the engine's pathfinder walks straight through lava. That led to the
+  A* planner over learned safe cells.
+- **A lava-map bug.** Every lava contact permanently branded a cell, so the Hydra arena ended up
+  "1,202 lava, 157 safe" even though its floor is mostly stone. The maps now use evidence counts.
+- **Saves carry the bot's own state.** `Save()` stores every non-function Lua global, so continuing
+  a save the bot itself wrote resumed with "episode ended". The bot now clears its own globals after
+  a restore.
+
 ## Results
 
-(see bottom of file; filled in at the end of the campaign)
+(filled in at the end of the campaign)
