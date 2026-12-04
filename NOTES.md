@@ -68,3 +68,11 @@
   the Satyr Sack) → **Hades defeated → RunClear → `runend win`**. Also fixed an infinite lava-flee loop (cap 2.5s).
   Mapping phase m01 (16 invulnerable runs, seeds 2000-2015): 67 rooms mapped, 244 lava cells, 1830 safe cells.
 - **H9 (r13):** current policy + learned lava maps.
+- **r13_lavamaps:** 25.8, 10/16 Fury kills; lava still ~3000 dmg in Asphodel (1900 small hits); 6 Tartarus
+  "advance" stalls (encounter waiting for the hero; probably enemies with NaN coordinates now skipped).
+- **H10 (r14):** NaN fallback via GetDistance/GetAngleBetween; wander after 15s of "advance"; local planner
+  (16 directions, lookahead cells: known lava -3, unexplored -0.15) for movement and dash direction in lava
+  rooms; shorter spacing in lava rooms (400/280). More invulnerable mapping first (m02).
+- **r14_planner:** **31.3 (best)**, 13/16 Fury kills, mean 19 rooms, 2 reach the Hydra. Lava still ~3000 dmg;
+  3 deaths in B_Story01 *out of combat* (engine pathing walks through lava for 45s).
+- **H11 (r15):** during navigation, a lava hit switches to planner steering (known-lava-avoiding) for 0.9s.

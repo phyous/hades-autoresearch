@@ -158,7 +158,12 @@ local function scanEnemies(h)
       if l and l.X then
         local dx, dy = l.X - hl.X, l.Y - hl.Y
         local d = math.sqrt(dx * dx + dy * dy)
-        if d ~= d or d > 1e6 then goto continue end   -- NaN / not yet placed in the world
+        if d ~= d or d > 1e6 then
+          d = GetDistance({ Id = h, DestinationId = id })
+          if d ~= d or d == nil or d > 1e6 then goto continue end
+          local a = math.rad(GetAngleBetween({ Id = h, DestinationId = id }) or 0)
+          dx, dy = d * math.cos(a), -d * math.sin(a)
+        end
         local inv = IsInvulnerable({ Id = id }) or (e.InvulnerableFlags and not IsEmpty(e.InvulnerableFlags))
         table.insert(list, { id = id, e = e, x = l.X, y = l.Y, dx = dx, dy = dy, d = d,
           boss = e.IsBoss, hp = e.Health or 0, inv = inv })
@@ -333,6 +338,30 @@ function BotLavaSteer(hl)
   return fx, fy, rx, ry
 end
 
+-- does this room have known lava?
+function BotRoomHasLava()
+  return next(BotLava.cells or {}) ~= nil
+end
+-- local planner: pick the direction closest to (vx,vy) whose lookahead point is not known lava
+function BotSafeDirection(hl, vx, vy, look)
+  if not BotRoomHasLava() then return vx, vy end
+  local m = math.sqrt(vx * vx + vy * vy)
+  if m < 1e-3 then return vx, vy end
+  local ux, uy = vx / m, vy / m
+  local best, bs = nil, -1e9
+  for i = 0, 15 do
+    local a = i * math.pi / 8
+    local cx, cy = math.cos(a), math.sin(a)
+    local score = cx * ux + cy * uy
+    for _, dist in ipairs({ look * 0.5, look }) do
+      local k = lkey(hl.X + cx * dist, hl.Y + cy * dist)
+      if BotLava.cells[k] then score = score - 3 elseif not (BotLava.safeCells or {})[k] then score = score - 0.15 end
+    end
+    if score > bs then best, bs = { cx, cy }, score end
+  end
+  return best[1] * m, best[2] * m
+end
+
 ------------------------------------------------------------------------------------------
 -- Combat controller (one tick)
 ------------------------------------------------------------------------------------------
@@ -375,6 +404,7 @@ function BotCombatTick(dt)
   C.lastHpSum = hpSum
   local aggro = now - (C.lastDmgT or now) > (P.AggroAfter or 4.0)
   local prefD, minD, atkR = P.PreferredDist, P.MinDist, P.AttackRange
+  if BotRoomHasLava() then prefD, minD = P.LavaPreferredDist or 400, P.LavaMinDist or 280 end
   if aggro then prefD, minD, atkR = 140, 60, 260 end
 
   -- target: nearest (bosses preferred when nothing is very close)
@@ -573,7 +603,9 @@ function BotCombatTick(dt)
     local src = dashFrom or target
     -- dash perpendicular-away from the attacker (lunges are straight lines)
     local a = angleTo(-src.dx, -src.dy) + (src.straight and 0 or (C.strafeSign or 1) * 60)
-    stickAngle(a, 1)
+    local ar = math.rad(a)
+    local sx, sy = BotSafeDirection(hl, math.cos(ar), -math.sin(ar), 320)
+    stick(sx, sy)
     press(BTN.A, 0.08)
     C.lastDash = now
   elseif not threatened and target.d < atkR and now - C.lastAttack > P.AttackPulse * 1.5 then
@@ -597,7 +629,8 @@ function BotCombatTick(dt)
     press(BTN.B, P.AttackPulse)
     C.lastCast = now
   else
-    stick(mx, my)
+    local sx, sy = BotSafeDirection(hl, mx, my, 160)
+    stick(sx, sy)
   end
   padFlush()
   return true
@@ -624,6 +657,17 @@ function BotNavTo(id, dist)
   local d = GetDistance({ Id = h, DestinationId = id })
   if d <= dist then BotNavStop() N.unstickUntil = nil return true end
   local now = _worldTime
+  -- engine pathing walks straight through lava: on a lava hit, steer with the lava-aware planner instead
+  if BotLava and now - (BotLava.lastHit or -10) < 0.3 then N.lavaSteerUntil = now + 0.9 end
+  if N.lavaSteerUntil and now < N.lavaSteerUntil then
+    BotNavStop()
+    local hl = GetLocation({ Id = h })
+    local a = math.rad(GetAngleBetween({ Id = h, DestinationId = id }))
+    local sx, sy = BotSafeDirection(hl, math.cos(a), -math.sin(a), 200)
+    stick(sx, sy)
+    padFlush()
+    return false
+  end
   -- unstick phase: manual stick sidestep (+ a swing to break pots/rocks) after pathing stalls
   if N.unstickUntil and now < N.unstickUntil then
     stickAngle(N.unstickAngle, 1)
@@ -957,8 +1001,11 @@ function BotStep()
     local hl = GetLocation({ Id = hero.ObjectId })
     if hl and hl.X then
       BotLavaTrack(hl)
-      local lfx, lfy = BotLavaSteer(hl)
-      if lfx then BotNavStop() stick(lfx, lfy) padFlush() return "lavaflee" end
+      -- out of combat only flee lava when low; exits/rewards often sit across a lava crossing
+      if hero.Health / hero.MaxHealth < 0.3 then
+        local lfx, lfy = BotLavaSteer(hl)
+        if lfx then BotNavStop() stick(lfx, lfy) padFlush() return "lavaflee" end
+      end
     end
   end
   local enc = CurrentRun.CurrentRoom.Encounter
@@ -970,6 +1017,15 @@ function BotStep()
       for id, door in pairs(OfferedExitDoors or {}) do
         local d = GetDistance({ Id = hero.ObjectId, DestinationId = id })
         if d > fd then far, fd = id, d end
+      end
+      if _worldTime - U.waitSince > 15 then
+        -- spawn trigger not reached via the door path: wander to random known-safe spots
+        if not U.wanderT or _worldTime > U.wanderT then
+          U.wanderT = _worldTime + 2.5
+          U.wanderA = math.random() * 360
+        end
+        BotNavStop() stickAngle(U.wanderA, 1) padFlush()
+        return "wander"
       end
       if far then BotNavTo(far, 250) return "advance" end
     end
