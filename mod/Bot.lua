@@ -480,6 +480,10 @@ function BotCombatTick(dt)
   local prefD, minD, atkR = P.PreferredDist, P.MinDist, P.AttackRange
   if BotRoomHasLava() then prefD, minD = P.LavaPreferredDist or 400, P.LavaMinDist or 280 end
   local specR = P.SpecialRange
+  if aggro and now - (C.lastDmgT or now) > 20 and now - (C.stalemateLogT or -99) > 20 then
+    C.stalemateLogT = now
+    BotRunLog("stalemate", tostring(target.e.Name), string.format("d=%.0f inv=%s n=%d", target.d, tostring(target.inv), #enemies))
+  end
   if aggro then
     prefD, minD, atkR, specR = 140, 60, 260, 1600
     -- long stalemate (targets across lava): allow crossing lava while healthy
@@ -931,7 +935,7 @@ local function alive(id) return IsAlive({ Id = id }) end
 local function useTarget(id, dist, acceptLava)
   dist = dist or 105
   -- exit-blocking objects (fountains etc.) must be reached even across lava while healthy
-  BotNavAcceptLava = acceptLava and (CurrentRun.Hero.Health / CurrentRun.Hero.MaxHealth > 0.4) or nil
+  BotNavAcceptLava = acceptLava or nil
   local h = heroId()
   local U2 = BotUseState
   -- let a just-sent press register before any new pathing (pathing adds an input block)
@@ -1005,10 +1009,6 @@ function BotCollectTick()
     if (U.tries[id] or 0) > 6 then return end
     if obj and Ign[obj.Name or ""] then return end
     if U.fallbackDone and U.fallbackDone[id] then return end
-    if obj and obj.Name and string.find(obj.Name, "^NPC_") and BotRoomHasLava() then
-      local hl, tl = GetLocation({ Id = h }), GetLocation({ Id = id })
-      if not (hl and tl and BotSafePath(hl.X, hl.Y, tl.X, tl.Y)) then return end
-    end
     local d = GetDistance({ Id = h, DestinationId = id })
     if d < bestD then best, bestD = id, d end
   end
@@ -1087,6 +1087,7 @@ function BotDoorScore(door)
 end
 
 function BotExitTick()
+  BotNavAcceptLava = nil
   local best, bestS, info = nil, -1e9, {}
   for id, door in pairs(OfferedExitDoors or {}) do
     if door.ReadyToUse and not door.HealthCost and not door.ShrinePointReq and alive(id) then
@@ -1163,7 +1164,7 @@ function BotStep()
     if hl and hl.X then
       BotLavaTrack(hl)
       -- out of combat only flee lava when low; exits/rewards often sit across a lava crossing
-      if hero.Health / hero.MaxHealth < 0.3 then
+      if hero.Health / hero.MaxHealth < 0.3 and not BotNavAcceptLava then
         local lfx, lfy = BotLavaSteer(hl)
         if lfx then BotNavStop() stick(lfx, lfy) padFlush() return "lavaflee" end
       end

@@ -102,3 +102,6 @@
 - **r21_lavablock:** see summary; all runs beat Fury 1; new Asphodel stall: aggro vs Burrowers across lava
   (out of throw range, planner refuses lava). Fix (r22): aggro throws to 1600u; after 8s aggro stalemate at >50% HP,
   allow lava crossing for 3s.
+- **r22_aggrolava:** **2 runs reached Elysium** (first in the no-assist track). Stalls: B_Reprieve01 fountain at
+  33% HP (lava-accept needed >40%), Eurydice blocks exits (skipping her stalls), one unkillable Tartarus target.
+- **H17 (r23):** always accept lava for exit-blocking objects (no low-HP flee meanwhile); stalemate logging.
