@@ -7,7 +7,7 @@ by_room = collections.Counter()
 for f in glob.glob(os.path.join(d, "[0-9]*.json")):
     r = json.load(open(f))
     for e in r["events"]:
-        m = re.match(r"hit (\S+) (\d+) tg=(\w+) dodged=(\w+).* room=(\S+)", e["ev"])
+        m = re.match(r"hit (\S+) (\d+).*? tg=(\w+) dodged=(\w+).* room=(\S+)", e["ev"])
         if m:
             src, dmg = m.group(1).split("/")[0], int(m.group(2))
             by_src[src] += dmg; n_src[src] += 1

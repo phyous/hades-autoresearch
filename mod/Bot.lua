@@ -338,6 +338,59 @@ function BotLavaSteer(hl)
   return fx, fy, rx, ry
 end
 
+-- A* over known-safe cells (8-connected). Returns list of world waypoints or nil.
+function BotSafePath(hx, hy, tx, ty)
+  local safe = BotLava.safeCells or {}
+  local function cell(x, y) return math.floor(x / LCELL), math.floor(y / LCELL) end
+  local sx, sy = cell(hx, hy)
+  local gx, gy = cell(tx, ty)
+  local function ok(cx, cy)
+    local k = cx .. ":" .. cy
+    if BotLava.cells[k] then return false end
+    if safe[k] then return true end
+    -- allow the start cell and cells near the goal (targets sit on their own collision)
+    if (cx == sx and cy == sy) or (math.abs(cx - gx) <= 2 and math.abs(cy - gy) <= 2) then return true end
+    return false
+  end
+  local function h(cx, cy) return math.sqrt((cx - gx) ^ 2 + (cy - gy) ^ 2) end
+  local open, came, g = {}, {}, {}
+  local sk = sx .. ":" .. sy
+  g[sk] = 0
+  open[sk] = { sx, sy, h(sx, sy) }
+  local iter = 0
+  while next(open) and iter < 4000 do
+    iter = iter + 1
+    local bk, bv = nil, nil
+    for k, v in pairs(open) do if not bv or v[3] < bv[3] then bk, bv = k, v end end
+    open[bk] = nil
+    local cx, cy = bv[1], bv[2]
+    if math.abs(cx - gx) <= 1 and math.abs(cy - gy) <= 1 then
+      local path, k = {}, bk
+      while k do
+        local px, py = k:match("(-?%d+):(-?%d+)")
+        table.insert(path, 1, { x = (tonumber(px) + 0.5) * LCELL, y = (tonumber(py) + 0.5) * LCELL })
+        k = came[k]
+      end
+      return path
+    end
+    for dx = -1, 1 do for dy = -1, 1 do
+      if dx ~= 0 or dy ~= 0 then
+        local nx, ny = cx + dx, cy + dy
+        if ok(nx, ny) then
+          local nk = nx .. ":" .. ny
+          local ng = g[bk] + ((dx ~= 0 and dy ~= 0) and 1.414 or 1)
+          if g[nk] == nil or ng < g[nk] then
+            g[nk] = ng
+            came[nk] = bk
+            open[nk] = { nx, ny, ng + h(nx, ny) }
+          end
+        end
+      end
+    end end
+  end
+  return nil
+end
+
 -- does this room have known lava?
 function BotRoomHasLava()
   return next(BotLava.cells or {}) ~= nil
@@ -599,7 +652,9 @@ function BotCombatTick(dt)
     padFlush()
     return true
   end
+  C.mode = aggro and "aggro" or (lfx and "lavaflee" or "kite")
   if wantDash then
+    C.mode = "dash"
     local src = dashFrom or target
     -- dash perpendicular-away from the attacker (lunges are straight lines)
     local a = angleTo(-src.dx, -src.dy) + (src.straight and 0 or (C.strafeSign or 1) * 60)
@@ -657,6 +712,33 @@ function BotNavTo(id, dist)
   local d = GetDistance({ Id = h, DestinationId = id })
   if d <= dist then BotNavStop() N.unstickUntil = nil return true end
   local now = _worldTime
+  -- lava rooms: follow an A* path over cells we have safely stood on (engine pathing ignores lava)
+  if BotRoomHasLava() then
+    local hl = GetLocation({ Id = h })
+    local tl = GetLocation({ Id = id })
+    if hl and tl and hl.X and tl.X then
+      if not N.safePath or N.safeTarget ~= id or now - (N.safePathT or 0) > 2.0 then
+        N.safePath = BotSafePath(hl.X, hl.Y, tl.X, tl.Y)
+        N.safeTarget, N.safePathT, N.safeIdx = id, now, 1
+      end
+      local path = N.safePath
+      if path and #path > 1 then
+        BotNavStop()
+        -- advance along waypoints
+        while N.safeIdx < #path do
+          local wp = path[N.safeIdx]
+          if (wp.x - hl.X) ^ 2 + (wp.y - hl.Y) ^ 2 < 60 * 60 then N.safeIdx = N.safeIdx + 1 else break end
+        end
+        local wp = path[math.min(N.safeIdx + 1, #path)]
+        if N.safeIdx >= #path - 1 then wp = { x = tl.X, y = tl.Y } end
+        local dx, dy = wp.x - hl.X, wp.y - hl.Y
+        local m = math.sqrt(dx * dx + dy * dy) + 1e-3
+        stick(dx / m, dy / m)
+        padFlush()
+        return false
+      end
+    end
+  end
   -- engine pathing walks straight through lava: on a lava hit, steer with the lava-aware planner instead
   if BotLava and now - (BotLava.lastHit or -10) < 0.3 then N.lavaSteerUntil = now + 0.9 end
   if N.lavaSteerUntil and now < N.lavaSteerUntil then
@@ -898,7 +980,12 @@ function BotCollectTick()
     local bv = 0
     for _, it in pairs(store.SpawnedStoreItems) do
       local id = it.ObjectId
-      if id and alive(id) and it.Cost and it.Cost <= CurrentRun.Money and (U.tries[id] or 0) <= 3 then
+      local reachable = true
+      if id and BotRoomHasLava() and alive(id) then
+        local hl, tl = GetLocation({ Id = h }), GetLocation({ Id = id })
+        reachable = (hl and tl and BotSafePath(hl.X, hl.Y, tl.X, tl.Y)) ~= nil
+      end
+      if reachable and id and alive(id) and it.Cost and it.Cost <= CurrentRun.Money and (U.tries[id] or 0) <= 3 then
         local v = shopValue(id) - it.Cost * 0.05
         if v > bv and v > 10 then best, bv = id, v end
       end
@@ -929,6 +1016,8 @@ function BotDoorScore(door)
   if t == "RoomRewardMaxHealthDrop" and hp < 0.5 then s = s + 10 end
   if r.Name and string.find(r.Name, "Fountain") and hp < 0.7 then s = s + 30 end
   if BotP.DoorBonus and BotP.DoorBonus[t] then s = s + BotP.DoorBonus[t] end
+  -- Eurydice's room in Asphodel: the NPC sits behind lava (4/10 deaths in r17); avoid unless forced
+  if r.Name and string.find(r.Name, "^B_Story") then s = s - 100 end
   return s, t
 end
 
@@ -962,6 +1051,12 @@ function BotExitTick()
   -- navigation fallback: some exits (stairs, PostBoss halls) are hard to reach exactly; after repeated
   -- presses near the door, invoke the door's own use handler (same as the Use button on it).
   U.doorSince = U.doorSince or _worldTime
+  -- burning on the way to the exit (path crosses lava and no safe path is known): use the door directly
+  if BotLava and BotLava.lastHit and BotLava.lastHit > (U.lastBurnHit or -1) and _worldTime - BotLava.lastHit < 0.2 then
+    U.lastBurnHit = BotLava.lastHit
+    U.exitBurn = (U.exitBurn or 0) + 1
+  end
+  if (U.exitBurn or 0) >= 6 then U.tries[best] = math.max(U.tries[best] or 0, 4) end
   if (U.tries[best] or 0) >= 4 or (_worldTime - U.doorSince > 20 and GetDistance({ Id = heroId(), DestinationId = best }) < 900) then
     if not U.fallbackT or _worldTime - U.fallbackT > 8 then
       U.fallbackT = _worldTime
@@ -1056,6 +1151,7 @@ function BotMainLoop(gen)
         U.doorSince = nil
         U.fallbackT = nil
         U.cerberusDone, U.cerberusTries = nil, nil
+        U.exitBurn = nil
         BotRunLog("room", room)
       end
       if _screenTime - (U.lastProgT or 0) > 10 then
@@ -1066,6 +1162,7 @@ function BotMainLoop(gen)
         if sig ~= U.lastSig then U.lastSig = sig BotRunLog("prog", lastState, #en) end
       end
       local ok, st = pcall(BotStep)
+      BotLastStep = st
       if not ok then blog("BotStep error: " .. tostring(st)) st = "error" BotNavStop() release() end
       if st ~= lastState then lastState = st end
     end
@@ -1172,6 +1269,6 @@ function BotHitLogger(args)
   local dist = -1
   if args.AttackerId and IsAlive({ Id = args.AttackerId }) then dist = GetDistance({ Id = CurrentRun.Hero.ObjectId, DestinationId = args.AttackerId }) end
   BotRunLog("hit", tostring(args.AttackerName or "?") .. "/" .. tostring(args.SourceWeapon or "?"),
-    string.format("%d tg=%s dodged=%s dtI=%.2f dtF=%.2f dist=%.0f dash=%.2f", dmg, tostring(tg ~= nil), tostring(tg and tg.dodged), dtI, dtF, dist,
+    string.format("%d step=%s mode=%s tg=%s dodged=%s dtI=%.2f dtF=%.2f dist=%.0f dash=%.2f", dmg, tostring(BotLastStep), tostring(BotCombatState.mode), tostring(tg ~= nil), tostring(tg and tg.dodged), dtI, dtF, dist,
       _worldTime - (BotCombatState.lastDash or -99)))
 end

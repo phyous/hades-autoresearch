@@ -76,3 +76,13 @@
 - **r14_planner:** **31.3 (best)**, 13/16 Fury kills, mean 19 rooms, 2 reach the Hydra. Lava still ~3000 dmg;
   3 deaths in B_Story01 *out of combat* (engine pathing walks through lava for 45s).
 - **H11 (r15):** during navigation, a lava hit switches to planner steering (known-lava-avoiding) for 0.9s.
+- **r16_modes:** 28.1. Lava-by-mode breakdown is decisive: of ~3500 lava dmg, **exit-walking 1815 + out-of-combat
+  flee 1254 + collect 272**, in-combat only ~185. The engine pathfinder walks straight through lava.
+- **H12 (r17):** in lava rooms, out-of-combat navigation follows an A* path over cells the bot has safely stood on
+  (learned maps); if it still burns on the way to the exit (6 lava hits), use the door's own handler.
+- God Mode chains running in parallel (separate track). Fixed: Save() stores the bot's own globals, so continuing
+  a bot-written save carried "episode ended" state → BotMain clears Bot* globals after restoring.
+- **r17_astar:** **32.9 (best)**, 14/16 Fury kills, mean 19.8 rooms. Exit-walk lava eliminated; remaining lava:
+  collect 1509 (mostly Eurydice's B_Story01 across lava: 4/10 deaths) + low-HP out-of-combat flee 929.
+- **H13 (r18):** avoid B_Story* doors; in lava rooms only buy shop items reachable by a known-safe path.
+  God Mode chains restarted on this policy (chain saves persist).

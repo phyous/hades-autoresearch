@@ -21,8 +21,16 @@ if GameState == nil and not BotFlags.NoRestore then
   local chunk, err = loadfile(BotFlags.StateFile or (BotDataRoot .. "/profile1_state.lua"))
   if chunk then
     local wt, st = _worldTime, _screenTime
+    local keep = { BotRoot = BotRoot, BotDataRoot = BotDataRoot, BotReplDir = BotReplDir, BotLog = BotLog,
+                   BotFlags = BotFlags, BotInstanceDir = BotInstanceDir }
     Load(chunk())
     _worldTime, _screenTime = wt, st   -- the engine re-syncs its clock after a real load; do the same
+    -- saves written during bot play contain the bot's own globals (Save() stores all non-function
+    -- globals); drop them so a continued save starts a fresh episode, then restore this boot's config
+    for k, v in pairs(_G) do
+      if type(k) == "string" and k:sub(1, 3) == "Bot" and type(v) ~= "function" then _G[k] = nil end
+    end
+    for k, v in pairs(keep) do _G[k] = v end
     blog("restored save: runs=" .. tostring(GameState and #GameState.RunHistory))
   else
     blog("save restore failed: " .. tostring(err))
