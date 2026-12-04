@@ -86,3 +86,8 @@
   collect 1509 (mostly Eurydice's B_Story01 across lava: 4/10 deaths) + low-HP out-of-combat flee 929.
 - **H13 (r18):** avoid B_Story* doors; in lava rooms only buy shop items reachable by a known-safe path.
   God Mode chains restarted on this policy (chain saves persist).
+- **r18_story:** 26.3 (10 boss kills; within noise of r17) — but lava damage collapsed to 385 (combat only).
+  Furies are the wall again: lightning attacks (Chase/Rage/Cardinal/Line, ~2500 dmg) land 2.6-3.7s after fire
+  at the hero's *current* position. Also found: Trials of the Gods stalled (encounter waits for a boon pick).
+- **H14 (r19):** keep circling at full speed for 4.5s after any lightning/chase attack; collect before
+  waiting in trial rooms.

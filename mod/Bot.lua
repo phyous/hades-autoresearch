@@ -36,6 +36,7 @@ BotDefaultParams = {
   LungeThreatDist = 700,   -- lunges: back off during windup inside this
   LungeDashDist = 1000,    -- lunges: dash at fire + travel time when fired from inside this
   LungeSpeed = 1400,
+  KeepMovingTime = 4.5,    -- after a lightning/chase attack keep circling (strikes track our position)
   MeleeThreatDist = 330,   -- telegraphs from enemies closer than this are treated as melee lunges
   ThreatWeight = 1.6,      -- backpedal strength during a close windup
   SidestepTime = 0.7,      -- seconds to sidestep after a ranged enemy fires at us
@@ -217,6 +218,7 @@ function AttackerFireWeapon(enemy, weaponAIData, currentRun, targetId, ...)
       local wn = (weaponAIData and weaponAIData.WeaponName) or enemy.WeaponName or ""
       local dd = math.sqrt(dx * dx + dy * dy)
       local wc = wclass(wn)
+      if string.find(wn, "Lightning") or string.find(wn, "Chase") then BotCombatState.keepMovingUntil = _worldTime + (BotP.KeepMovingTime or 4.5) end
       local lob = (wc == "lob")
       local pre = (weaponAIData and weaponAIData.PreFireDuration) or 0
       if wc == "lunge" and dd < (BotP.LungeDashDist or 1000) then
@@ -500,6 +502,16 @@ function BotCombatTick(dt)
       mx = mx + cx / cd * P.CenterWeight
       my = my + cy / cd * P.CenterWeight
     end
+  end
+
+  -- chasing lightning strikes: never stand still, circle at full speed
+  if C.keepMovingUntil and now < C.keepMovingUntil then
+    C.strafeSign = C.strafeSign or 1
+    local tx, ty = target.dx / target.d, target.dy / target.d
+    mx = mx + (-ty) * 1.2 * C.strafeSign
+    my = my + (tx) * 1.2 * C.strafeSign
+    local mm = math.sqrt(mx * mx + my * my)
+    if mm < 1 and mm > 1e-3 then mx, my = mx / mm, my / mm end
   end
 
   -- stuck handling
@@ -1104,6 +1116,8 @@ function BotStep()
     end
   end
   local enc = CurrentRun.CurrentRoom.Encounter
+  -- Trials of the Gods (Devotion) only start after a boon is picked: collect before waiting for spawns
+  if enc and enc.InProgress and not enc.Completed and BotCollectTick() then return "collect" end
   if enc and enc.InProgress and not enc.Completed then
     -- encounter waiting for the hero to advance: walk toward the exits through the arena
     U.waitSince = U.waitSince or _worldTime
