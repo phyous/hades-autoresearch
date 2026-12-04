@@ -261,7 +261,7 @@ if BotLavaMaps == nil then
   BotLavaMaps = (ch and ch()) or {}
 end
 function BotLavaReset()
-  BotLava.cells, BotLava.safeCells, BotLava.logged = {}, {}, {}
+  BotLava.cells, BotLava.safeCells, BotLava.logged, BotLava.fresh = {}, {}, {}, {}
   BotLava.lastHit, BotLava.fleeUntil = -10, -10
   local m = BotLavaMaps[mapKey()]
   if m then
@@ -274,12 +274,19 @@ local function logCell(kind, k)
   local key = kind .. k
   if not BotLava.logged[key] then BotLava.logged[key] = true BotRunLog("cell", kind .. " " .. mapKey(), k) end
 end
+local function lavaAt(k)
+  if BotLava.cells[k] then return true end
+  local t = BotLava.fresh and BotLava.fresh[k]
+  return t ~= nil and _worldTime - t < 25
+end
+BotLavaAt = lavaAt
 function BotOnLavaHit()
   local h = CurrentRun.Hero.ObjectId
   local l = GetLocation({ Id = h })
   if not (l and l.X) then return end
   local k = lkey(l.X, l.Y)
-  BotLava.cells[k] = true
+  BotLava.fresh = BotLava.fresh or {}
+  BotLava.fresh[k] = _worldTime            -- fresh burns expire (temporary puddles), see lavaAt()
   if BotLava.safeCells then BotLava.safeCells[k] = nil end
   logCell("lava", k)
   BotLava.lastHit = _worldTime
@@ -287,7 +294,7 @@ function BotOnLavaHit()
   local cx, cy = math.floor(l.X / LCELL), math.floor(l.Y / LCELL)
   local best, bd = nil, 1e9
   for sk in pairs(BotLava.safeCells or {}) do
-    if not BotLava.cells[sk] then
+    if not lavaAt(sk) then
       local sx, sy = sk:match("(-?%d+):(-?%d+)")
       sx, sy = tonumber(sx), tonumber(sy)
       local d = (sx - cx) ^ 2 + (sy - cy) ^ 2
@@ -300,7 +307,7 @@ function BotLavaTrack(hl)
   local now = _worldTime
   BotLava.safeCells = BotLava.safeCells or {}
   local k = lkey(hl.X, hl.Y)
-  if now - BotLava.lastHit > 0.7 and not BotLava.cells[k] then
+  if now - BotLava.lastHit > 0.7 and not lavaAt(k) then
     if BotLava.pendingSafe == k then
       if now - BotLava.pendingT > 0.5 and not BotLava.safeCells[k] then BotLava.safeCells[k] = true logCell("safe", k) end
     else
@@ -329,7 +336,7 @@ function BotLavaSteer(hl)
   local cx, cy = math.floor(hl.X / LCELL), math.floor(hl.Y / LCELL)
   for ix = cx - 2, cx + 2 do
     for iy = cy - 2, cy + 2 do
-      if BotLava.cells[ix .. ":" .. iy] then
+      if lavaAt(ix .. ":" .. iy) then
         local px, py = (ix + 0.5) * LCELL, (iy + 0.5) * LCELL
         local dx, dy = hl.X - px, hl.Y - py
         local d = math.sqrt(dx * dx + dy * dy) + 1
@@ -348,7 +355,7 @@ function BotSafePath(hx, hy, tx, ty)
   local gx, gy = cell(tx, ty)
   local function ok(cx, cy)
     local k = cx .. ":" .. cy
-    if BotLava.cells[k] then return false end
+    if lavaAt(k) then return false end
     if safe[k] then return true end
     -- allow the start cell and cells near the goal (targets sit on their own collision)
     if (cx == sx and cy == sy) or (math.abs(cx - gx) <= 2 and math.abs(cy - gy) <= 2) then return true end
@@ -395,7 +402,7 @@ end
 
 -- does this room have known lava?
 function BotRoomHasLava()
-  return next(BotLava.cells or {}) ~= nil
+  return next(BotLava.cells or {}) ~= nil or next(BotLava.fresh or {}) ~= nil
 end
 -- local planner: pick the direction closest to (vx,vy) whose lookahead point is not known lava
 function BotSafeDirection(hl, vx, vy, look)
@@ -410,7 +417,7 @@ function BotSafeDirection(hl, vx, vy, look)
     local score = cx * ux + cy * uy
     for _, dist in ipairs({ look * 0.5, look }) do
       local k = lkey(hl.X + cx * dist, hl.Y + cy * dist)
-      if BotLava.cells[k] then score = score - 3 elseif not (BotLava.safeCells or {})[k] then score = score - 0.15 end
+      if lavaAt(k) then score = score - 3 elseif not (BotLava.safeCells or {})[k] then score = score - 0.15 end
     end
     if score > bs then best, bs = { cx, cy }, score end
   end

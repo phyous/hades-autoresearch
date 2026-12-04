@@ -38,26 +38,33 @@ def kill_instance(inst):
 LAVA_JSON = os.path.join(DATA, "lava_maps.json")
 LAVA_LUA = os.path.join(DATA, "lava_maps.lua")
 
+LAVA_COUNTS = os.path.join(DATA, "lava_counts.json")
+
+def write_lava_lua(counts):
+    """Cell is lava only with repeated evidence that outweighs safe evidence (temporary Hydra puddles,
+    one-off contacts and dash-throughs must not brand whole arenas as lava)."""
+    with open(LAVA_LUA + ".tmp", "w") as f:
+        f.write("return {\n")
+        for mp, cells in counts.items():
+            lava = [c for c, (l, sf) in cells.items() if l >= 2 and l >= 2 * sf]
+            safe = [c for c, (l, sf) in cells.items() if sf >= 1 and sf >= l]
+            f.write(f'  [{json.dumps(mp)}] = {{ lava = {{{",".join(json.dumps(c) for c in lava)}}}, safe = {{{",".join(json.dumps(c) for c in safe)}}} }},\n')
+        f.write("}\n")
+    os.replace(LAVA_LUA + ".tmp", LAVA_LUA)
+
 def merge_cells(events):
-    """Persist lava/safe cells learned this episode (map geometry is fixed per room)."""
+    """Persist lava/safe evidence counts learned this episode (map geometry is fixed per room)."""
     import fcntl
     new = [e["ev"].split()[1:4] for e in events if e["ev"].startswith("cell ")]
     if not new: return
     with open(LAVA_JSON + ".lock", "w") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
-        db = json.load(open(LAVA_JSON)) if os.path.exists(LAVA_JSON) else {}
+        counts = json.load(open(LAVA_COUNTS)) if os.path.exists(LAVA_COUNTS) else {}
         for kind, mp, cell in new:
-            m = db.setdefault(mp, {"lava": [], "safe": []})
-            if cell not in m[kind]: m[kind].append(cell)
-        for m in db.values():
-            lava = set(m["lava"]); m["safe"] = [c for c in m["safe"] if c not in lava]
-        json.dump(db, open(LAVA_JSON, "w"))
-        with open(LAVA_LUA + ".tmp", "w") as f:
-            f.write("return {\n")
-            for mp, m in db.items():
-                f.write(f'  [{json.dumps(mp)}] = {{ lava = {{{",".join(json.dumps(c) for c in m["lava"])}}}, safe = {{{",".join(json.dumps(c) for c in m["safe"])}}} }},\n')
-            f.write("}\n")
-        os.replace(LAVA_LUA + ".tmp", LAVA_LUA)
+            c = counts.setdefault(mp, {}).setdefault(cell, [0, 0])
+            c[0 if kind == "lava" else 1] += 1
+        json.dump(counts, open(LAVA_COUNTS, "w"))
+        write_lava_lua(counts)
 
 def run(seed, params, record=None, sim=1.0, max_min=60, log_path=None, quiet=False, keep_on_stall=False, inst=0, install=True, bot_file=None, state_file=None, easy_mode=False):
     params = dict(params or {}); params["SimSpeed"] = sim

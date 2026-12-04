@@ -116,3 +116,7 @@
   Hydra death: entered at 56/150 HP with Death Defiances spent; died to ramping arena lava. HP economy is the issue.
 - **H19 (r26):** HP-aware door scoring (heal drops +(1-hp)*80, reprieve +(1-hp)*70, shop +25 below 60%), special-slot
   boons first (the throw is the kiting bot's main damage).
+- **Lava-map bug found:** the Hydra arena map had 1202 lava vs 157 safe cells (arena is mostly stone) — every lava
+  contact permanently branded a cell, so temporary/large-area lava contacts poisoned whole rooms and the planner/A*
+  degenerated exactly in the Hydra fight. Fix: persistent maps from evidence counts (lava only if >=2 episodes and
+  >=2x the safe evidence; rebuilt from 532 historical episodes), and fresh in-episode burns expire after 25s.
