@@ -120,3 +120,7 @@
   contact permanently branded a cell, so temporary/large-area lava contacts poisoned whole rooms and the planner/A*
   degenerated exactly in the Hydra fight. Fix: persistent maps from evidence counts (lava only if >=2 episodes and
   >=2x the safe evidence; rebuilt from 532 historical episodes), and fresh in-episode burns expire after 25s.
+- **r26_hpecon:**  — r27 adds the lava-map fixes.
+- **God Mode chain1 reached Hades (D_Boss01)** at level 19 (58% DR), 3 bosses down, died in the fight (bident strike/
+  spin, HadesAmmo, cast beam). Elysium stall: Thanatos encounter — the devotion pre-collect rule talked to Thanatos
+  mid-fight, burning his interaction tries. Fix: pre-collect boons only during encounters.

@@ -1017,7 +1017,7 @@ local U = BotUseState or { tries = {} }
 BotUseState = U
 function BotResetUse() U.tries = {} end
 
-function BotCollectTick()
+function BotCollectTick(lootOnly)
   local h = heroId()
   local best, bestD = nil, 1e9
   local function consider(id, obj)
@@ -1029,7 +1029,7 @@ function BotCollectTick()
     if d < bestD then best, bestD = id, d end
   end
   for id, obj in pairs(ActivatedObjects or {}) do
-    if not (obj and obj.Cost and obj.Cost > 0) then consider(id, obj) end
+    if not (obj and obj.Cost and obj.Cost > 0) and not (lootOnly and not (LootObjects and LootObjects[id])) then consider(id, obj) end
   end
   for id, obj in pairs(LootObjects or {}) do
     if not obj.Cost or obj.Cost <= 0 then consider(id, obj) end
@@ -1200,7 +1200,7 @@ function BotStep()
   end
   local enc = CurrentRun.CurrentRoom.Encounter
   -- Trials of the Gods (Devotion) only start after a boon is picked: collect before waiting for spawns
-  if enc and enc.InProgress and not enc.Completed and BotCollectTick() then return "collect" end
+  if enc and enc.InProgress and not enc.Completed and BotCollectTick(true) then return "collect" end
   if enc and enc.InProgress and not enc.Completed then
     -- encounter waiting for the hero to advance: walk toward the exits through the arena
     U.waitSince = U.waitSince or _worldTime
