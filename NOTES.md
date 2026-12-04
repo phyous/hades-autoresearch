@@ -95,3 +95,7 @@
   registers (blocks exits), Asphodel reprieve fountain. God Mode chain1/chain3 reached Elysium (level 6 = 32% DR).
 - **H15 (r20):** use_fallback (HandleLootPickup / PurchaseConsumableItem after 5 presses within 450u) and exit
   fallback after 30s in the exit state regardless of distance.
+- **r20_fallbacks:** **35.1 (best)**, 16 boss kills in 16 runs, mean 20 rooms. Deaths/stalls: B_Reprieve01 x3,
+  B_Boss01 (Hydra) x3, B_Story01 x2, B_Shop01 x2.
+- r21 (lava-accept for blocking objects, lava-NPC skip, Hydra Touchdown as lob, trap zones) — rerun after a
+  harness bug (pkill matched its own shell) killed the first attempt.

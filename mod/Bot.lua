@@ -184,7 +184,7 @@ local function wclass(wn)
   wn = wn or ""
   for _, k in ipairs({ "Lunge", "Charge", "Rush", "Leap", "Ram", "Dash" }) do if string.find(wn, k) then return "lunge" end end
   for _, k in ipairs({ "Whirl", "Whip", "Slam", "Spin", "Swipe", "Melee", "Combo", "Smash" }) do if string.find(wn, k) then return "aoe" end end
-  if string.find(wn, "Lightning") or string.find(wn, "Splash") or string.find(wn, "Spit") or string.find(wn, "Grenad") or string.find(wn, "Lob") or string.find(wn, "Mortar") or string.find(wn, "Bomb") then return "lob" end
+  if string.find(wn, "Touchdown") or string.find(wn, "Lightning") or string.find(wn, "Splash") or string.find(wn, "Spit") or string.find(wn, "Grenad") or string.find(wn, "Lob") or string.find(wn, "Mortar") or string.find(wn, "Bomb") then return "lob" end
   if string.find(wn, "Beam") then return "beam" end
   return "shot"
 end
@@ -771,7 +771,7 @@ function BotNavTo(id, dist)
     end
   end
   -- engine pathing walks straight through lava: on a lava hit, steer with the lava-aware planner instead
-  if BotLava and now - (BotLava.lastHit or -10) < 0.3 then N.lavaSteerUntil = now + 0.9 end
+  if BotLava and now - (BotLava.lastHit or -10) < 0.3 and not BotNavAcceptLava then N.lavaSteerUntil = now + 0.9 end
   if N.lavaSteerUntil and now < N.lavaSteerUntil then
     BotNavStop()
     local hl = GetLocation({ Id = h })
@@ -922,8 +922,10 @@ end
 ------------------------------------------------------------------------------------------
 local Ign = { ChallengeSwitch = true, WellShop = true, SellTraitShop = true }
 local function alive(id) return IsAlive({ Id = id }) end
-local function useTarget(id, dist)
+local function useTarget(id, dist, acceptLava)
   dist = dist or 105
+  -- exit-blocking objects (fountains etc.) must be reached even across lava while healthy
+  BotNavAcceptLava = acceptLava and (CurrentRun.Hero.Health / CurrentRun.Hero.MaxHealth > 0.4) or nil
   local h = heroId()
   local U2 = BotUseState
   -- let a just-sent press register before any new pathing (pathing adds an input block)
@@ -997,6 +999,10 @@ function BotCollectTick()
     if (U.tries[id] or 0) > 6 then return end
     if obj and Ign[obj.Name or ""] then return end
     if U.fallbackDone and U.fallbackDone[id] then return end
+    if obj and obj.Name and string.find(obj.Name, "^NPC_") and BotRoomHasLava() then
+      local hl, tl = GetLocation({ Id = h }), GetLocation({ Id = id })
+      if not (hl and tl and BotSafePath(hl.X, hl.Y, tl.X, tl.Y)) then return end
+    end
     local d = GetDistance({ Id = h, DestinationId = id })
     if d < bestD then best, bestD = id, d end
   end
@@ -1044,7 +1050,8 @@ function BotCollectTick()
       end
     end
   end
-  if useTarget(best, 100) then
+  local blocking = (ActivatedObjects or {})[best] ~= nil
+  if useTarget(best, 100, blocking) then
     U.tries[best] = (U.tries[best] or 0) + 1
     BotRunLog("use", tostring(best), tostring(((ActivatedObjects or {})[best] or (LootObjects or {})[best] or {}).Name or (BotStoreItems[best] or {}).name))
   end
