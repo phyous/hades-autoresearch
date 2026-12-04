@@ -37,6 +37,7 @@ def run(seed, params, record=None, sim=1.0, max_min=60, log_path=None, quiet=Fal
     flags = {"AutoStart": True, "Seed": seed, "BotParams": params}
     if record: flags["Record"] = record
     if bot_file: flags["BotFile"] = bot_file
+    if os.environ.get("HB_DEBUG_INVULN"): flags["DebugInvulnerable"] = True
     idir = prepare_instance(inst)
     open(os.path.join(idir, "flags.lua"), "w").write("return " + lua_val(flags) + "\n")
     if install:

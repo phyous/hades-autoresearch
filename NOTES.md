@@ -23,3 +23,19 @@
 - **H2 (r02):** nav unstick (sidestep + swing), shop item tracking (buy heals when <65% HP),
   combat v2 (fire-moment hook: backpedal during close windups, dash at impact, perpendicular sidestep vs
   ranged fire/beams, trap repulsion).
+- **r02_nav_combat2**: mean 23.8, 5/8 beat Fury 1 (from 3/8); all 5 then stalled at the A_PostBoss01 exit.
+  Root causes found live: (a) RB press swallowed because the next tick re-issued pathing (input block);
+  (b) PostBoss exit unreachable by pathing/stick. Fix: hold still 0.5s after a press; door-use fallback
+  (`AttemptUseDoor`, logged) after 4 presses or 20s near the chosen door.
+- **H3 (r03):** shield block vs ranged threats (hold X facing the shooter, release = Bull Rush) + fixes.
+- **r04 (16 seeds):** shield 15.3 (3/16 Fury kills) vs rail 4.9 (dies ~room 5) → keep Shield (Aspect of Chaos).
+- Hit-timing instrumentation (dtI/dtF): melee hits land ~0.12s *after* the estimated impact and ~0.05s after
+  `AttackerFireWeapon`; our dashes fired 0.15-0.56s before the hit (i-frames over). Lava tiles killed a run
+  (80 HP in 1.1s) because lava wasn't classified as a hazard.
+- **H4 (r05):** dash on the enemy's actual fire event (close enemies), name-based hazards (lava radius 330),
+  escape-dash after any hazard hit.
+- **r05_firedash (16 seeds):** mean 20.3 (+5.0 vs r04), 7 boss kills (vs 3). Remaining top damage: grenadier lobs
+  (land ~1.15s after fire at our firing-time position), slow skull projectiles (650 u/s, 0.7-1.9s flight), Alecto.
+- **H5 (r06):** danger zones = our position at enemy fire time until estimated arrival (lob 1.2s; straight d/650);
+  move away (perpendicular for straight shots), dash if still inside at arrival; shield block window extended
+  to arrival; defensive boon priorities (Athena dash etc.).

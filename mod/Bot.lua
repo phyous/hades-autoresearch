@@ -29,20 +29,41 @@ BotDefaultParams = {
   DashLead = 0.18,          -- dash this long before estimated impact
   DashCooldown = 0.45,
   ContactDashDist = 120,
+  ImpactDash = false,      -- old rule (dash before estimated impact) - measured ~0.3s too early
+  FireDashDist = 260,      -- dash when an enemy this close actually fires at us
+  FireDashDelay = 0.0,
   MeleeThreatDist = 330,   -- telegraphs from enemies closer than this are treated as melee lunges
   ThreatWeight = 1.6,      -- backpedal strength during a close windup
   SidestepTime = 0.7,      -- seconds to sidestep after a ranged enemy fires at us
   SidestepWeight = 1.4,
+  DangerWeight = 2.2,
+  DangerDash = true,
+  ProjSpeed = 650,
   HazardRadius = 170,
   HazardWeight = 2.0,
+  -- shield block (hold Attack = frontal block, release = Bull Rush)
+  EnableBlock = true,
+  BlockWindow = 0.55,      -- block ranged shots fired within this window
+  BlockHold = 0.5,         -- keep blocking this long after the last threat
+  BlockMinDist = 280,
   -- misc
   StuckTime = 0.6,
 }
 
+BotWeaponProfiles = {
+  ShieldWeapon = {},
+  GunWeapon = { PreferredDist = 520, MinDist = 330, AttackRange = 900, SpecialRange = 800, SpecialEvery = 1.6,
+                HoldAttack = true, AttackBurst = 0.45, EnableBlock = false, StrafeWeight = 0.8 },
+  BowWeapon = { PreferredDist = 560, MinDist = 330, AttackRange = 1000, SpecialRange = 700, SpecialEvery = 1.5,
+                ChargeAttack = 0.42, EnableBlock = false, StrafeWeight = 0.8 },
+  SpearWeapon = { PreferredDist = 260, MinDist = 170, AttackRange = 300, SpecialRange = 800, SpecialEvery = 2.0, EnableBlock = false },
+}
 local P = {}
 function BotApplyParams()
   P = {}
   for k, v in pairs(BotDefaultParams) do P[k] = v end
+  local w = ((BotFlags and BotFlags.BotParams) or {}).Weapon or BotDefaultParams.Weapon
+  for k, v in pairs(BotWeaponProfiles[w] or {}) do P[k] = v end
   for k, v in pairs((BotFlags and BotFlags.BotParams) or {}) do P[k] = v end
   BotP = P
 end
@@ -104,10 +125,19 @@ local function isHostile(e)
   if e.Name == "HydraTooth" or e.Name == "HadesAmmo" then return true end
   return false
 end
+local HazardNames = { "Lava", "Trap", "BlastCube", "BloodMine", "ImpulseMine", "HazardPoint", "Spike" }
+local function hazardRadius(e)
+  local n = e.Name or ""
+  if string.find(n, "Lava") then return 330 end
+  return nil
+end
 local function isHazard(e)
   if e == nil or e.IsDead or e.ObjectId == nil then return false end
+  if e.RequiredKill or e.GenusName == "Breakable" then return false end
+  local n = e.Name or ""
+  for _, k in ipairs(HazardNames) do if string.find(n, k) then return true end end
   if e.AIDisabled then return false end
-  return e.DamageType == "Neutral" and e.GenusName ~= "Breakable" and not e.RequiredKill
+  return e.DamageType == "Neutral"
 end
 BotIsHazard = isHazard
 BotIsHostile = isHostile
@@ -124,8 +154,9 @@ local function scanEnemies(h)
       if l and l.X then
         local dx, dy = l.X - hl.X, l.Y - hl.Y
         local d = math.sqrt(dx * dx + dy * dy)
+        local inv = IsInvulnerable({ Id = id }) or (e.InvulnerableFlags and not IsEmpty(e.InvulnerableFlags))
         table.insert(list, { id = id, e = e, x = l.X, y = l.Y, dx = dx, dy = dy, d = d,
-          boss = e.IsBoss, hp = e.Health or 0 })
+          boss = e.IsBoss, hp = e.Health or 0, inv = inv })
       end
     end
   end
@@ -159,6 +190,24 @@ function AttackerFireWeapon(enemy, weaponAIData, currentRun, targetId, ...)
     local l = GetLocation({ Id = enemy.ObjectId })
     BotFires[enemy.ObjectId] = { t = _worldTime, x = l and l.X, y = l and l.Y, weapon = weaponAIData and weaponAIData.WeaponName,
       target = targetId, dur = (weaponAIData and (weaponAIData.FireDuration or 0)) or 0 }
+    local hid = CurrentRun and CurrentRun.Hero and CurrentRun.Hero.ObjectId
+    if hid and (targetId == nil or targetId == hid) and l and l.X then
+      local hl = GetLocation({ Id = hid })
+      local dx, dy = hl.X - l.X, hl.Y - l.Y
+      local wn = (weaponAIData and weaponAIData.WeaponName) or enemy.WeaponName or ""
+      local dd = math.sqrt(dx * dx + dy * dy)
+      local lob = string.find(wn, "Grenad") or string.find(wn, "Lob") or string.find(wn, "Mortar") or string.find(wn, "Bomb")
+      local arrive = lob and 1.2 or math.min(2.3, dd / (BotP.ProjSpeed or 650) + 0.1)
+      if dd > (BotP.MeleeThreatDist or 330) * 0.8 then
+        BotDangers = BotDangers or {}
+        table.insert(BotDangers, { x = hl.X, y = hl.Y, r = lob and 230 or 140, t0 = _worldTime, t1 = _worldTime + arrive,
+          sx = l.X, sy = l.Y, lob = lob and true or false, id = enemy.ObjectId })
+      end
+      if math.sqrt(dx * dx + dy * dy) < (BotP.FireDashDist or 260) then
+        BotCombatState.dashAt = _worldTime + (BotP.FireDashDelay or 0)
+        BotCombatState.dashFromXY = { l.X, l.Y }
+      end
+    end
     local tg = BotTelegraphs[enemy.ObjectId]
     if tg then tg.impact = math.min(tg.impact or 1e9, _worldTime + ((weaponAIData and weaponAIData.PreFireDuration) or 0)) end
   end
@@ -199,9 +248,11 @@ function BotCombatTick(dt)
   for _, en in ipairs(enemies) do updateCentroid(en.x, en.y) end
 
   -- target: nearest (bosses preferred when nothing is very close)
-  local target = enemies[1]
+  local target = nil
+  for _, en in ipairs(enemies) do if not en.inv then target = en break end end
+  target = target or enemies[1]
   for _, en in ipairs(enemies) do
-    if en.boss and target.d > P.MinDist then target = en break end
+    if en.boss and not en.inv and target.d > P.MinDist then target = en break end
   end
 
   -- movement vector (world coords, +y down)
@@ -264,7 +315,7 @@ function BotCombatTick(dt)
         -- close windup: back away now, dash at impact
         mx = mx - en.dx / en.d * P.ThreatWeight
         my = my - en.dy / en.d * P.ThreatWeight
-        if not tg.dodged and (tg.impact - now) < P.DashLead and en.d < (tg.range or 300) + 120 then
+        if P.ImpactDash and not tg.dodged and (tg.impact - now) < P.DashLead and en.d < (tg.range or 300) + 120 then
           wantDash, dashFrom = true, en
           tg.dodged = true
         end
@@ -282,6 +333,34 @@ function BotCombatTick(dt)
       if not f.dashed and en.d < 280 and now - f.t < 0.15 then wantDash, dashFrom, f.dashed = true, en, true end
     end
   end
+  -- danger zones: where we stood when a ranged enemy fired at us (until the shot arrives)
+  local keep = {}
+  for _, dz in ipairs(BotDangers or {}) do
+    if now < dz.t1 + 0.15 then
+      table.insert(keep, dz)
+      local dx, dy = hl.X - dz.x, hl.Y - dz.y
+      local d = math.sqrt(dx * dx + dy * dy) + 1e-3
+      if d < dz.r + 60 then
+        if not dz.lob then
+          -- straight shot: step perpendicular to its line of travel
+          local lx, ly = dz.x - dz.sx, dz.y - dz.sy
+          local ll = math.sqrt(lx * lx + ly * ly) + 1e-3
+          local px, py = -ly / ll, lx / ll
+          if px * dx + py * dy < 0 then px, py = -px, -py end
+          dx, dy, d = px, py, 1
+        end
+        mx = mx + dx / d * P.DangerWeight
+        my = my + dy / d * P.DangerWeight
+        if dz.t1 - now < 0.12 and d < dz.r and not dz.dashed and P.DangerDash then
+          dz.dashed = true
+          wantDash = true
+          dashFrom = { dx = -dx, dy = -dy }
+        end
+      end
+    end
+  end
+  BotDangers = keep
+
   -- hazards (traps, lava, blast cubes)
   for id, e in pairs(ActiveEnemies or {}) do
     if isHazard(e) then
@@ -289,18 +368,64 @@ function BotCombatTick(dt)
       if l and l.X then
         local dx, dy = hl.X - l.X, hl.Y - l.Y
         local d = math.sqrt(dx * dx + dy * dy) + 1e-3
-        if d < P.HazardRadius then
-          local w = P.HazardWeight * (P.HazardRadius - d) / P.HazardRadius
+        local hr = hazardRadius(e) or P.HazardRadius
+        if d < hr then
+          local w = P.HazardWeight * (hr - d) / hr
           mx, my = mx + dx / d * w, my + dy / d * w
         end
       end
     end
   end
+  if C.dashAt and now >= C.dashAt and now - C.dashAt < 0.12 then
+    wantDash = true
+    local fx, fy = C.dashFromXY[1], C.dashFromXY[2]
+    dashFrom = { dx = fx - hl.X, dy = fy - hl.Y }
+    C.dashAt = nil
+  end
+  -- hazard damage just taken: get out (dash away from it)
+  if C.hazardHitT and now - C.hazardHitT < 0.1 and C.hazardXY then
+    wantDash = true
+    dashFrom = { dx = C.hazardXY[1] - hl.X, dy = C.hazardXY[2] - hl.Y }
+  end
   if enemies[1].d < P.ContactDashDist then wantDash, dashFrom = true, enemies[1] end
   if now - C.lastDash < P.DashCooldown then wantDash = false end
 
+  -- shield block against ranged threats
+  if P.EnableBlock and P.Weapon == "ShieldWeapon" and not wantDash then
+    local bf = nil
+    for _, en in ipairs(enemies) do
+      if en.d > P.BlockMinDist and en.d < 1500 then
+        local f = BotFires[en.id]
+        if f and (f.target == nil or f.target == h) and now - f.t < P.BlockWindow + (f.dur or 0) then bf = en break end
+        for _, dz in ipairs(BotDangers or {}) do
+          if dz.id == en.id and not dz.lob and now < dz.t1 + 0.1 then bf = en break end
+        end
+        if bf then break end
+        local tg = BotTelegraphs[en.id]
+        if tg and tg.impact and (tg.target == nil or tg.target == h) and tg.impact - now < 0.4 and tg.impact - now > -0.25 then bf = en break end
+      end
+    end
+    if bf then C.blockUntil, C.blockFrom = now + P.BlockHold, bf end
+    if C.blockUntil and now < C.blockUntil and C.blockFrom then
+      local bfrom = C.blockFrom
+      local bl = loc(bfrom.id)
+      if bl and bl.X then
+        stickAngle(angleTo(bl.X - hl.X, bl.Y - hl.Y), 0.25)
+        pad.held[BTN.X] = true
+        padFlush()
+        return true
+      end
+    end
+    if pad.held[BTN.X] then pad.held[BTN.X] = nil end   -- release -> Bull Rush toward the shooter
+  end
+
   local attackAngle = angleTo(target.dx, target.dy)
   local threatened = math.abs(mx) + math.abs(my) > 1.6
+  if now < C.lastAttack and not wantDash then
+    stickAngle(attackAngle, 0.3)   -- keep aiming during a burst / charge
+    padFlush()
+    return true
+  end
   if wantDash then
     local src = dashFrom or target
     -- dash perpendicular-away from the attacker (lunges are straight lines)
@@ -310,8 +435,16 @@ function BotCombatTick(dt)
     C.lastDash = now
   elseif not threatened and target.d < P.AttackRange and now - C.lastAttack > P.AttackPulse * 1.5 then
     stickAngle(attackAngle, 0.35)        -- face target (small step) then strike
-    press(BTN.X, P.AttackPulse)
-    C.lastAttack = now
+    if P.HoldAttack then
+      press(BTN.X, P.AttackBurst)          -- rail: hold to fire a burst
+      C.lastAttack = now + P.AttackBurst
+    elseif P.ChargeAttack then
+      press(BTN.X, P.ChargeAttack)         -- bow: charge then release
+      C.lastAttack = now + P.ChargeAttack
+    else
+      press(BTN.X, P.AttackPulse)
+      C.lastAttack = now
+    end
   elseif not threatened and target.d < P.SpecialRange and now - C.lastSpecial > P.SpecialEvery then
     stickAngle(attackAngle, 0.35)
     press(BTN.Y, P.AttackPulse)
@@ -388,6 +521,10 @@ BotSlotScore = BotSlotScore or { Attack = 14, Special = 12, Dash = 9, Cast = 8, 
 BotGodScore = BotGodScore or { ZeusUpgrade = 8, AresUpgrade = 8, AthenaUpgrade = 7, PoseidonUpgrade = 6,
   ArtemisUpgrade = 6, AphroditeUpgrade = 6, DemeterUpgrade = 5, DionysusUpgrade = 6 }
 
+-- defensive boons are worth more to a bot than raw damage
+BotBoonBonus = { AthenaRushTrait = 22, AthenaWeaponTrait = 6, AthenaSecondaryTrait = 6, AthenaShieldTrait = 10,
+  ZeusWeaponTrait = 6, ZeusSecondaryTrait = 6, ZeusRushTrait = 4, PoseidonRushTrait = 4, AresWeaponTrait = 4,
+  HealthRewardBonusTrait = 6, LastStandHealTrait = 8, LastStandDurationTrait = 6 }
 local function slotOf(traitName)
   local td = TraitData[traitName]
   if not td then return nil end
@@ -413,6 +550,7 @@ function BotScoreChoice(button, lootName)
   end
   s = s + (BotGodScore[lootName or ""] or 0) * 0.3
   if data.TraitToReplace then s = s - 6 end
+  if BotBoonBonus[name] then s = s + BotBoonBonus[name] end
   if BotP.BoonBonus and BotP.BoonBonus[name] then s = s + BotP.BoonBonus[name] end
   return s, name
 end
@@ -488,6 +626,12 @@ local function useTarget(id, dist)
   dist = dist or 105
   local h = heroId()
   local U2 = BotUseState
+  -- let a just-sent press register before any new pathing (pathing adds an input block)
+  if _screenTime - (U2.lastPress or -10) < 0.5 then
+    pad.lx, pad.ly = 0, 0
+    padFlush()
+    return false
+  end
   if U2.finalId ~= id then U2.finalId, U2.finalT = nil, nil end
   if U2.finalId == nil then
     if not BotNavTo(id, dist) then return false end
@@ -616,6 +760,19 @@ function BotExitTick()
     BotRunLog("door", tostring(OfferedExitDoors[best].Room and OfferedExitDoors[best].Room.Name), table.concat(info, ","))
   end
   local door = OfferedExitDoors[best]
+  -- navigation fallback: some exits (stairs, PostBoss halls) are hard to reach exactly; after repeated
+  -- presses near the door, invoke the door's own use handler (same as the Use button on it).
+  U.doorSince = U.doorSince or _worldTime
+  if (U.tries[best] or 0) >= 4 or (_worldTime - U.doorSince > 20 and GetDistance({ Id = heroId(), DestinationId = best }) < 900) then
+    if not U.fallbackT or _worldTime - U.fallbackT > 8 then
+      U.fallbackT = _worldTime
+      BotNavStop()
+      release()
+      BotRunLog("door_fallback", tostring(door.Room and door.Room.Name), tostring(U.tries[best]))
+      thread(AttemptUseDoor, door)
+    end
+    return true
+  end
   if useTarget(best, math.max(120, (door.InteractDistance or 0) * 0.7)) then
     U.tries[best] = (U.tries[best] or 0) + 1
   end
@@ -674,7 +831,10 @@ function BotMainLoop(gen)
         BotNavStop()
         BotResetRoomState()
         BotResetUse()
+        BotDangers = {}
         U.chosenDoor = nil
+        U.doorSince = nil
+        U.fallbackT = nil
         BotRunLog("room", room)
       end
       if _screenTime - (U.lastProgT or 0) > 10 then
@@ -737,6 +897,9 @@ function BotStartEpisode()
   while CurrentRun == oldRun do wait(0.1) end
   BotEpisodeRun = CurrentRun
   BotEnabled = true
+  if BotFlags.DebugInvulnerable then   -- debugging flow only; never used for evaluation or the final run
+    thread(function() while true do if CurrentRun.Hero.ObjectId then SetPlayerInvulnerable("BotDebug") end wait(1) end end)
+  end
   wait(3.0)
   AdjustSimulationSpeed({ Fraction = 1.0, LerpTime = 0 })
 end
@@ -774,7 +937,18 @@ function BotHitLogger(args)
   if args.AttackerTable == CurrentRun.Hero or args.AttackerName == "_PlayerUnit" then return end
   local dmg = args.DamageAmount or 0
   if dmg <= 0 or args.IsInvulnerable then return end
+  local ae = args.AttackerId and ActiveEnemies and ActiveEnemies[args.AttackerId]
+  if ae and isHazard(ae) then
+    local l = GetLocation({ Id = args.AttackerId })
+    if l and l.X then BotCombatState.hazardHitT, BotCombatState.hazardXY = _worldTime, { l.X, l.Y } end
+  end
   local tg = args.AttackerId and BotTelegraphs[args.AttackerId]
+  local f = args.AttackerId and BotFires[args.AttackerId]
+  local dtI = tg and tg.impact and (_worldTime - tg.impact) or 99
+  local dtF = f and (_worldTime - f.t) or 99
+  local dist = -1
+  if args.AttackerId and IsAlive({ Id = args.AttackerId }) then dist = GetDistance({ Id = CurrentRun.Hero.ObjectId, DestinationId = args.AttackerId }) end
   BotRunLog("hit", tostring(args.AttackerName or "?") .. "/" .. tostring(args.SourceWeapon or "?"),
-    string.format("%d tg=%s dodged=%s", dmg, tostring(tg ~= nil), tostring(tg and tg.dodged)))
+    string.format("%d tg=%s dodged=%s dtI=%.2f dtF=%.2f dist=%.0f dash=%.2f", dmg, tostring(tg ~= nil), tostring(tg and tg.dodged), dtI, dtF, dist,
+      _worldTime - (BotCombatState.lastDash or -99)))
 end

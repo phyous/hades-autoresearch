@@ -120,7 +120,11 @@ static id hooked_nextDrawable(CAMetalLayer *self, SEL _cmd) {
   if (g_rec_requested == 2) { rec_close(); g_rec_requested = 0; }
   if (g_prev_drawable) {
     if (g_snap_requested) { g_snap_requested = 0; @autoreleasepool { snapshot_texture(g_prev_drawable.texture); } }
-    if (g_rec_requested == 1 && (g_frame_counter % g_rec_every) == 0) {
+    static double last_cap = 0;
+    double t = now_s();
+    if (g_rec_requested == 1 && t - last_cap >= 1.0 / g_rec_fps) {
+      // wall-clock paced capture so the encoded frame rate matches real time
+      last_cap = (t - last_cap > 1.0) ? t : last_cap + 1.0 / g_rec_fps;
       @autoreleasepool { capture_texture(g_prev_drawable.texture); }
     }
     g_prev_drawable = nil;
