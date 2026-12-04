@@ -228,7 +228,7 @@ function AttackerFireWeapon(enemy, weaponAIData, currentRun, targetId, ...)
         BotCombatState.dashAt = _worldTime + pre
         BotCombatState.dashFromXY = { l.X, l.Y }
       end
-      local arrive = lob and 1.2 or math.min(2.3, dd / (BotP.ProjSpeed or 650) + 0.1)
+      local arrive = lob and ((string.find(wn, "Spit") or string.find(wn, "Splash")) and 3.0 or 1.2) or math.min(2.3, dd / (BotP.ProjSpeed or 650) + 0.1)
       if dd > (BotP.MeleeThreatDist or 330) * 0.8 then
         BotDangers = BotDangers or {}
         table.insert(BotDangers, { x = hl.X, y = hl.Y, r = lob and 230 or 140, t0 = _worldTime, t1 = _worldTime + pre + arrive,
@@ -754,10 +754,19 @@ function BotNavTo(id, dist)
   if d <= dist then BotNavStop() N.unstickUntil = nil return true end
   local now = _worldTime
   -- lava rooms: follow an A* path over cells we have safely stood on (engine pathing ignores lava)
-  if BotRoomHasLava() then
+  if BotRoomHasLava() and not (N.safeBanUntil and now < N.safeBanUntil and N.safeBanId == id) then
     local hl = GetLocation({ Id = h })
     local tl = GetLocation({ Id = id })
     if hl and tl and hl.X and tl.X then
+      -- progress check for path following (waypoints can sit behind walls the hero never crossed)
+      if N.safeProgId ~= id then N.safeProgId, N.safeBestD, N.safeProgT = id, d, now end
+      if d < N.safeBestD - 10 then N.safeBestD, N.safeProgT = d, now end
+      if now - N.safeProgT > 1.5 then
+        N.safeBanUntil, N.safeBanId = now + 5, id
+        N.safeProgId = nil
+        N.safePath = nil
+        return false
+      end
       if not N.safePath or N.safeTarget ~= id or now - (N.safePathT or 0) > 2.0 then
         N.safePath = BotSafePath(hl.X, hl.Y, tl.X, tl.Y)
         N.safeTarget, N.safePathT, N.safeIdx = id, now, 1

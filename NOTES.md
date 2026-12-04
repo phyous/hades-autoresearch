@@ -105,3 +105,6 @@
 - **r22_aggrolava:** **2 runs reached Elysium** (first in the no-assist track). Stalls: B_Reprieve01 fountain at
   33% HP (lava-accept needed >40%), Eurydice blocks exits (skipping her stalls), one unkillable Tartarus target.
 - **H17 (r23):** always accept lava for exit-blocking objects (no low-HP flee meanwhile); stalemate logging.
+- **r23_blocking:** 0 stalls in the first 10; 6/10 reached the Hydra and died there (enter drained; Hydra-arena lava
+  445 dmg). Chains still stalled in B_Reprieve01: A* path-following had no stuck detection.
+- **H18 (r24):** A* follow progress check (ban safe path for 5s after 1.5s without progress).
