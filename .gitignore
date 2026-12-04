@@ -1,0 +1,9 @@
+# never commit game content, saves, recordings
+.game_data/
+*.sav
+*.ts
+*.mp4
+*.png
+native/*.dylib
+__pycache__/
+runs/
