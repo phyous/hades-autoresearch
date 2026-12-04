@@ -52,3 +52,14 @@
   (A_Boss01 x4, A_Boss02 x2, A_Boss03 x1).
 - **H7 (r11):** new defaults = kite + no block + aggression fallback (close in to melee if enemy HP hasn't dropped
   for 4s) + danger zones + defensive boon bonuses.
+- **r11_kite_aggro:** big jump — 11/15 beat Fury 1 and reach Asphodel, 2 reach the Hydra (mean ~30).
+  Asphodel damage is ~85% LAVA (LavaTile* 3100 of ~3700).
+- **H8 (r12):** weapon-class threat rules for Furies (whip/spin AoE radius 480, lunges dash at fire+travel,
+  lightning as lob zones; PreFireDuration added to timings) + learned lava memory (burned cells from damage,
+  flee to a safe position from >=0.5s ago, dash if still burning, avoid known cells).
+- **r12_furylava:** 28.3, **13/16 beat Fury 1**, Tartarus dmg/room 8.3 (from 15). Deaths now ~all in early Asphodel
+  rooms from lava (lava fields span the floor; "flee to a position 0.5s ago" lands back in lava).
+- Lava v2: flee to nearest *known-safe cell*; lava/safe cells are logged (`EV cell`) and merged by the
+  orchestrator into `lava_maps.lua` keyed by room+flip, loaded at boot → the bot learns room geometry across
+  episodes. A mapping phase uses debug-invulnerable runs (seeds 2000+, never used for evaluation) to harvest
+  maps faster; lava contact registers even while invulnerable.

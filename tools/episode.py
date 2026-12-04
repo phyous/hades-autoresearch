@@ -32,6 +32,30 @@ def prepare_instance(inst):
 def kill_instance(inst):
     subprocess.run(["pkill", "-9", "-f", f"HADESBOT_INST={inst} "], check=False)
 
+LAVA_JSON = os.path.join(DATA, "lava_maps.json")
+LAVA_LUA = os.path.join(DATA, "lava_maps.lua")
+
+def merge_cells(events):
+    """Persist lava/safe cells learned this episode (map geometry is fixed per room)."""
+    import fcntl
+    new = [e["ev"].split()[1:4] for e in events if e["ev"].startswith("cell ")]
+    if not new: return
+    with open(LAVA_JSON + ".lock", "w") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        db = json.load(open(LAVA_JSON)) if os.path.exists(LAVA_JSON) else {}
+        for kind, mp, cell in new:
+            m = db.setdefault(mp, {"lava": [], "safe": []})
+            if cell not in m[kind]: m[kind].append(cell)
+        for m in db.values():
+            lava = set(m["lava"]); m["safe"] = [c for c in m["safe"] if c not in lava]
+        json.dump(db, open(LAVA_JSON, "w"))
+        with open(LAVA_LUA + ".tmp", "w") as f:
+            f.write("return {\n")
+            for mp, m in db.items():
+                f.write(f'  [{json.dumps(mp)}] = {{ lava = {{{",".join(json.dumps(c) for c in m["lava"])}}}, safe = {{{",".join(json.dumps(c) for c in m["safe"])}}} }},\n')
+            f.write("}\n")
+        os.replace(LAVA_LUA + ".tmp", LAVA_LUA)
+
 def run(seed, params, record=None, sim=1.0, max_min=60, log_path=None, quiet=False, keep_on_stall=False, inst=0, install=True, bot_file=None):
     params = dict(params or {}); params["SimSpeed"] = sim
     flags = {"AutoStart": True, "Seed": seed, "BotParams": params}
@@ -83,6 +107,8 @@ def run(seed, params, record=None, sim=1.0, max_min=60, log_path=None, quiet=Fal
         try: os.killpg(p.pid, signal.SIGKILL)
         except Exception: p.kill()
       out.close()
+    try: merge_cells(events)
+    except Exception as ex: print("merge_cells failed", ex)
     rooms = [e for e in events if e["ev"].startswith("room ")]
     depth = 0
     started = False

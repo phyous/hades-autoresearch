@@ -32,6 +32,10 @@ BotDefaultParams = {
   ImpactDash = false,      -- old rule (dash before estimated impact) - measured ~0.3s too early
   FireDashDist = 260,      -- dash when an enemy this close actually fires at us
   FireDashDelay = 0.0,
+  AoeThreatDist = 480,     -- whips/spins/slams: back off during windup, dash at fire inside this
+  LungeThreatDist = 700,   -- lunges: back off during windup inside this
+  LungeDashDist = 1000,    -- lunges: dash at fire + travel time when fired from inside this
+  LungeSpeed = 1400,
   MeleeThreatDist = 330,   -- telegraphs from enemies closer than this are treated as melee lunges
   ThreatWeight = 1.6,      -- backpedal strength during a close windup
   SidestepTime = 0.7,      -- seconds to sidestep after a ranged enemy fires at us
@@ -154,11 +158,13 @@ local function scanEnemies(h)
       if l and l.X then
         local dx, dy = l.X - hl.X, l.Y - hl.Y
         local d = math.sqrt(dx * dx + dy * dy)
+        if d ~= d or d > 1e6 then goto continue end   -- NaN / not yet placed in the world
         local inv = IsInvulnerable({ Id = id }) or (e.InvulnerableFlags and not IsEmpty(e.InvulnerableFlags))
         table.insert(list, { id = id, e = e, x = l.X, y = l.Y, dx = dx, dy = dy, d = d,
           boss = e.IsBoss, hp = e.Health or 0, inv = inv })
       end
     end
+    ::continue::
   end
   table.sort(list, function(a, b) return a.d < b.d end)
   return list, hl
@@ -168,6 +174,15 @@ BotScanEnemies = scanEnemies
 ------------------------------------------------------------------------------------------
 -- Telegraph hook: wrap the game's enemy attack routine so the bot "sees" windups.
 ------------------------------------------------------------------------------------------
+local function wclass(wn)
+  wn = wn or ""
+  for _, k in ipairs({ "Lunge", "Charge", "Rush", "Leap", "Ram", "Dash" }) do if string.find(wn, k) then return "lunge" end end
+  for _, k in ipairs({ "Whirl", "Whip", "Slam", "Spin", "Swipe", "Melee", "Combo", "Smash" }) do if string.find(wn, k) then return "aoe" end end
+  if string.find(wn, "Lightning") or string.find(wn, "Grenad") or string.find(wn, "Lob") or string.find(wn, "Mortar") or string.find(wn, "Bomb") then return "lob" end
+  if string.find(wn, "Beam") then return "beam" end
+  return "shot"
+end
+BotWClass = wclass
 if not BotOrigAttackOnce then BotOrigAttackOnce = AttackOnce end
 function AttackOnce(enemy, currentRun, targetId, weaponAIData, ...)
   if enemy and enemy.ObjectId and weaponAIData then
@@ -196,15 +211,24 @@ function AttackerFireWeapon(enemy, weaponAIData, currentRun, targetId, ...)
       local dx, dy = hl.X - l.X, hl.Y - l.Y
       local wn = (weaponAIData and weaponAIData.WeaponName) or enemy.WeaponName or ""
       local dd = math.sqrt(dx * dx + dy * dy)
-      local lob = string.find(wn, "Grenad") or string.find(wn, "Lob") or string.find(wn, "Mortar") or string.find(wn, "Bomb")
+      local wc = wclass(wn)
+      local lob = (wc == "lob")
+      local pre = (weaponAIData and weaponAIData.PreFireDuration) or 0
+      if wc == "lunge" and dd < (BotP.LungeDashDist or 1000) then
+        BotCombatState.dashAt = _worldTime + pre + math.max(0, math.min(0.5, (dd - 120) / (BotP.LungeSpeed or 1400)))
+        BotCombatState.dashFromXY = { l.X, l.Y }
+      elseif wc == "aoe" and dd < (BotP.AoeThreatDist or 480) then
+        BotCombatState.dashAt = _worldTime + pre
+        BotCombatState.dashFromXY = { l.X, l.Y }
+      end
       local arrive = lob and 1.2 or math.min(2.3, dd / (BotP.ProjSpeed or 650) + 0.1)
       if dd > (BotP.MeleeThreatDist or 330) * 0.8 then
         BotDangers = BotDangers or {}
-        table.insert(BotDangers, { x = hl.X, y = hl.Y, r = lob and 230 or 140, t0 = _worldTime, t1 = _worldTime + arrive,
+        table.insert(BotDangers, { x = hl.X, y = hl.Y, r = lob and 230 or 140, t0 = _worldTime, t1 = _worldTime + pre + arrive,
           sx = l.X, sy = l.Y, lob = lob and true or false, id = enemy.ObjectId })
       end
       if math.sqrt(dx * dx + dy * dy) < (BotP.FireDashDist or 260) then
-        BotCombatState.dashAt = _worldTime + (BotP.FireDashDelay or 0)
+        BotCombatState.dashAt = _worldTime + pre + (BotP.FireDashDelay or 0)
         BotCombatState.dashFromXY = { l.X, l.Y }
       end
     end
@@ -212,6 +236,93 @@ function AttackerFireWeapon(enemy, weaponAIData, currentRun, targetId, ...)
     if tg then tg.impact = math.min(tg.impact or 1e9, _worldTime + ((weaponAIData and weaponAIData.PreFireDuration) or 0)) end
   end
   return BotOrigAttackerFireWeapon(enemy, weaponAIData, currentRun, targetId, ...)
+end
+
+------------------------------------------------------------------------------------------
+-- Lava memory: learn burned cells from damage, remember safe positions, flee back to safety
+------------------------------------------------------------------------------------------
+BotLava = BotLava or { cells = {}, safe = {}, lastHit = -10, fleeUntil = -10 }
+local LCELL = 70
+local function lkey(x, y) return math.floor(x / LCELL) .. ":" .. math.floor(y / LCELL) end
+local function mapKey()
+  local r = CurrentRun and CurrentRun.CurrentRoom
+  return (r and r.Name or "?") .. ((r and r.Flipped) and "F" or "")
+end
+-- persistent maps learned in earlier episodes (written by the orchestrator from EV lava/safe events)
+if BotLavaMaps == nil then
+  local ch = loadfile(BotDataRoot .. "/lava_maps.lua")
+  BotLavaMaps = (ch and ch()) or {}
+end
+function BotLavaReset()
+  BotLava.cells, BotLava.safeCells, BotLava.logged = {}, {}, {}
+  BotLava.lastHit, BotLava.fleeUntil = -10, -10
+  local m = BotLavaMaps[mapKey()]
+  if m then
+    for _, k in ipairs(m.lava or {}) do BotLava.cells[k] = true end
+    for _, k in ipairs(m.safe or {}) do BotLava.safeCells[k] = true end
+  end
+end
+local function logCell(kind, k)
+  BotLava.logged = BotLava.logged or {}
+  local key = kind .. k
+  if not BotLava.logged[key] then BotLava.logged[key] = true BotRunLog("cell", kind .. " " .. mapKey(), k) end
+end
+function BotOnLavaHit()
+  local h = CurrentRun.Hero.ObjectId
+  local l = GetLocation({ Id = h })
+  if not (l and l.X) then return end
+  local k = lkey(l.X, l.Y)
+  BotLava.cells[k] = true
+  if BotLava.safeCells then BotLava.safeCells[k] = nil end
+  logCell("lava", k)
+  BotLava.lastHit = _worldTime
+  -- flee to the nearest known-safe cell
+  local cx, cy = math.floor(l.X / LCELL), math.floor(l.Y / LCELL)
+  local best, bd = nil, 1e9
+  for sk in pairs(BotLava.safeCells or {}) do
+    if not BotLava.cells[sk] then
+      local sx, sy = sk:match("(-?%d+):(-?%d+)")
+      sx, sy = tonumber(sx), tonumber(sy)
+      local d = (sx - cx) ^ 2 + (sy - cy) ^ 2
+      if d < bd then best, bd = { x = (sx + 0.5) * LCELL, y = (sy + 0.5) * LCELL }, d end
+    end
+  end
+  if best then BotLava.fleeTo, BotLava.fleeUntil = best, _worldTime + 0.8 end
+end
+function BotLavaTrack(hl)
+  local now = _worldTime
+  BotLava.safeCells = BotLava.safeCells or {}
+  local k = lkey(hl.X, hl.Y)
+  if now - BotLava.lastHit > 0.7 and not BotLava.cells[k] then
+    if BotLava.pendingSafe == k then
+      if now - BotLava.pendingT > 0.5 and not BotLava.safeCells[k] then BotLava.safeCells[k] = true logCell("safe", k) end
+    else
+      BotLava.pendingSafe, BotLava.pendingT = k, now
+    end
+  end
+end
+-- returns stick vector to flee lava (or nil), and a repulsion vector from known lava cells
+function BotLavaSteer(hl)
+  local now = _worldTime
+  local fx, fy = nil, nil
+  if now < BotLava.fleeUntil and BotLava.fleeTo then
+    local dx, dy = BotLava.fleeTo.x - hl.X, BotLava.fleeTo.y - hl.Y
+    local d = math.sqrt(dx * dx + dy * dy)
+    if d > 25 then fx, fy = dx / d, dy / d end
+  end
+  local rx, ry = 0, 0
+  local cx, cy = math.floor(hl.X / LCELL), math.floor(hl.Y / LCELL)
+  for ix = cx - 2, cx + 2 do
+    for iy = cy - 2, cy + 2 do
+      if BotLava.cells[ix .. ":" .. iy] then
+        local px, py = (ix + 0.5) * LCELL, (iy + 0.5) * LCELL
+        local dx, dy = hl.X - px, hl.Y - py
+        local d = math.sqrt(dx * dx + dy * dy) + 1
+        if d < 170 then rx, ry = rx + dx / d * (170 - d) / 170, ry + dy / d * (170 - d) / 170 end
+      end
+    end
+  end
+  return fx, fy, rx, ry
 end
 
 ------------------------------------------------------------------------------------------
@@ -322,7 +433,9 @@ function BotCombatTick(dt)
   for _, en in ipairs(enemies) do
     local tg = BotTelegraphs[en.id]
     if tg and tg.impact and now < tg.impact + 0.35 and (tg.target == nil or tg.target == h) then
-      if en.d < P.MeleeThreatDist then
+      local wc = wclass(tg.weapon)
+      local thr = (wc == "aoe" and P.AoeThreatDist) or (wc == "lunge" and P.LungeThreatDist) or P.MeleeThreatDist
+      if en.d < thr then
         -- close windup: back away now, dash at impact
         mx = mx - en.dx / en.d * P.ThreatWeight
         my = my - en.dy / en.d * P.ThreatWeight
@@ -387,6 +500,17 @@ function BotCombatTick(dt)
       end
     end
   end
+  BotLavaTrack(hl)
+  local lfx, lfy, lrx, lry = BotLavaSteer(hl)
+  mx, my = mx + lrx * (P.LavaWeight or 2.5), my + lry * (P.LavaWeight or 2.5)
+  if lfx then
+    -- standing in lava: get out first (dash if we keep burning)
+    mx, my = lfx * 3, lfy * 3
+    if now - BotLava.lastHit < 0.05 and now - C.lastDash > P.DashCooldown and (BotLava.hits or 0) >= 0 then
+      wantDash = true
+      dashFrom = { dx = -lfx, dy = -lfy, straight = true }
+    end
+  end
   if C.dashAt and now >= C.dashAt and now - C.dashAt < 0.12 then
     wantDash = true
     local fx, fy = C.dashFromXY[1], C.dashFromXY[2]
@@ -440,7 +564,7 @@ function BotCombatTick(dt)
   if wantDash then
     local src = dashFrom or target
     -- dash perpendicular-away from the attacker (lunges are straight lines)
-    local a = angleTo(-src.dx, -src.dy) + (C.strafeSign or 1) * 60
+    local a = angleTo(-src.dx, -src.dy) + (src.straight and 0 or (C.strafeSign or 1) * 60)
     stickAngle(a, 1)
     press(BTN.A, 0.08)
     C.lastDash = now
@@ -809,6 +933,14 @@ function BotStep()
     BotCombatTick()
     return "combat"
   end
+  do
+    local hl = GetLocation({ Id = hero.ObjectId })
+    if hl and hl.X then
+      BotLavaTrack(hl)
+      local lfx, lfy = BotLavaSteer(hl)
+      if lfx then BotNavStop() stick(lfx, lfy) padFlush() return "lavaflee" end
+    end
+  end
   local enc = CurrentRun.CurrentRoom.Encounter
   if enc and enc.InProgress and not enc.Completed then
     -- encounter waiting for the hero to advance: walk toward the exits through the arena
@@ -843,6 +975,7 @@ function BotMainLoop(gen)
         BotResetRoomState()
         BotResetUse()
         BotDangers = {}
+        BotLavaReset()
         U.chosenDoor = nil
         U.doorSince = nil
         U.fallbackT = nil
@@ -946,6 +1079,8 @@ function BotHitLogger(args)
   if not (CurrentRun and CurrentRun.Hero) then return end
   if args.TriggeredByTable ~= CurrentRun.Hero then return end
   if args.AttackerTable == CurrentRun.Hero or args.AttackerName == "_PlayerUnit" then return end
+  -- lava contact is mapped even when it does no damage (e.g. while dashing or in debug mapping runs)
+  if args.AttackerName and string.find(args.AttackerName, "Lava") then BotOnLavaHit() end
   local dmg = args.DamageAmount or 0
   if dmg <= 0 or args.IsInvulnerable then return end
   local ae = args.AttackerId and ActiveEnemies and ActiveEnemies[args.AttackerId]
