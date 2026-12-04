@@ -1090,6 +1090,11 @@ function BotDoorScore(door)
   if t == "RoomRewardMaxHealthDrop" and hp < 0.5 then s = s + 10 end
   if r.Name and string.find(r.Name, "Fountain") and hp < 0.7 then s = s + 30 end
   if BotP.DoorBonus and BotP.DoorBonus[t] then s = s + BotP.DoorBonus[t] end
+  -- Styx hub: with the Satyr Sack in hand go straight to Hades; without it, keep exploring tunnels
+  if CurrentRun.CurrentRoom.Name == "D_Hub" and r.Name == "D_Boss01" then
+    local hasSack = CurrentRun.RoomCountCache and CurrentRun.RoomCountCache["D_Reprieve01"]
+    s = s + (hasSack and 300 or -300)
+  end
   -- Eurydice's room in Asphodel: the NPC sits behind lava (4/10 deaths in r17); avoid unless forced
   if r.Name and string.find(r.Name, "^B_Story") then s = s - 100 end
   return s, t
@@ -1113,8 +1118,11 @@ function BotExitTick()
   local door = OfferedExitDoors[best]
   -- Styx hub: Cerberus blocks the bridge to Hades; give him the Satyr Sack (talk to him) first
   if CurrentRun.CurrentRoom.Name == "D_Hub" and door.Room and door.Room.Name == "D_Boss01" and not U.cerberusDone then
+    U.cerberusSince = U.cerberusSince or _worldTime
     local cid = GetClosestUnitOfType({ Id = heroId(), DestinationNames = { "NPC_Cerberus_Field_01" } })
-    if cid and cid > 0 and IsAlive({ Id = cid }) and (U.cerberusTries or 0) < 6 then
+    -- one conversation hands over the sack (he then moves aside); cap the attempt at 15s
+    if (U.cerberusTries or 0) >= 1 or _worldTime - U.cerberusSince > 15 then U.cerberusDone = true end
+    if not U.cerberusDone and cid and cid > 0 and IsAlive({ Id = cid }) then
       if useTarget(cid, 100) then
         U.cerberusTries = (U.cerberusTries or 0) + 1
         BotRunLog("use", tostring(cid), "Cerberus")
@@ -1228,7 +1236,7 @@ function BotMainLoop(gen)
         U.chosenDoor = nil
         U.doorSince = nil
         U.fallbackT = nil
-        U.cerberusDone, U.cerberusTries = nil, nil
+        U.cerberusDone, U.cerberusTries, U.cerberusSince = nil, nil, nil
         U.exitBurn = nil
         U.fallbackDone = nil
         BotRunLog("room", room)

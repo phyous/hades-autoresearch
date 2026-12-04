@@ -108,3 +108,7 @@
 - **r23_blocking:** 0 stalls in the first 10; 6/10 reached the Hydra and died there (enter drained; Hydra-arena lava
   445 dmg). Chains still stalled in B_Reprieve01: A* path-following had no stuck detection.
 - **H18 (r24):** A* follow progress check (ban safe path for 5s after 1.5s without progress).
+- **r24_astarstuck:** 16/16 finished without stalls; 6 reach the Hydra (deaths: Hydra x6, Asphodel minibosses/rooms).
+- **God Mode chain3 (level 15, 50% DR) reached the Styx hub (69 rooms, 3 bosses incl. Theseus+Asterius)**, then stalled:
+  kept exploring tunnels after getting the Satyr Sack, and after talking to Cerberus kept walking to him.
+  Fix: hub door score ±300 on D_Boss01 by sack possession; Cerberus done after one talk or 15s.
