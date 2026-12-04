@@ -353,21 +353,24 @@ function BotSafePath(hx, hy, tx, ty)
   local function cell(x, y) return math.floor(x / LCELL), math.floor(y / LCELL) end
   local sx, sy = cell(hx, hy)
   local gx, gy = cell(tx, ty)
+  -- known lava is forbidden; known-safe cells cost 1, unexplored cells cost 2.5 (may be walls: the
+  -- follower's stuck detection bans the path and falls back to engine pathing)
+  local bx0, bx1 = math.min(sx, gx) - 8, math.max(sx, gx) + 8
+  local by0, by1 = math.min(sy, gy) - 8, math.max(sy, gy) + 8
   local function ok(cx, cy)
+    if cx < bx0 or cx > bx1 or cy < by0 or cy > by1 then return false end
     local k = cx .. ":" .. cy
-    if lavaAt(k) then return false end
-    if safe[k] then return true end
-    -- allow the start cell and cells near the goal (targets sit on their own collision)
-    if (cx == sx and cy == sy) or (math.abs(cx - gx) <= 2 and math.abs(cy - gy) <= 2) then return true end
-    return false
+    if lavaAt(k) and not ((cx == sx and cy == sy) or (math.abs(cx - gx) <= 1 and math.abs(cy - gy) <= 1)) then return false end
+    return true
   end
+  local function cost(cx, cy) return safe[cx .. ":" .. cy] and 1 or 2.5 end
   local function h(cx, cy) return math.sqrt((cx - gx) ^ 2 + (cy - gy) ^ 2) end
   local open, came, g = {}, {}, {}
   local sk = sx .. ":" .. sy
   g[sk] = 0
   open[sk] = { sx, sy, h(sx, sy) }
   local iter = 0
-  while next(open) and iter < 4000 do
+  while next(open) and iter < 1500 do
     iter = iter + 1
     local bk, bv = nil, nil
     for k, v in pairs(open) do if not bv or v[3] < bv[3] then bk, bv = k, v end end
@@ -387,7 +390,7 @@ function BotSafePath(hx, hy, tx, ty)
         local nx, ny = cx + dx, cy + dy
         if ok(nx, ny) then
           local nk = nx .. ":" .. ny
-          local ng = g[bk] + ((dx ~= 0 and dy ~= 0) and 1.414 or 1)
+          local ng = g[bk] + ((dx ~= 0 and dy ~= 0) and 1.414 or 1) * cost(nx, ny)
           if g[nk] == nil or ng < g[nk] then
             g[nk] = ng
             came[nk] = bk
@@ -480,7 +483,7 @@ function BotCombatTick(dt)
 
   -- aggression fallback: if enemies' total HP hasn't dropped for a while, close in and melee
   local hpSum = 0
-  for _, en in ipairs(enemies) do hpSum = hpSum + (en.hp or 0) end
+  for _, en in ipairs(enemies) do if not en.inv then hpSum = hpSum + (en.hp or 0) end end
   if C.lastHpSum == nil or hpSum < C.lastHpSum - 0.5 then C.lastDmgT = now end
   C.lastHpSum = hpSum
   local aggro = now - (C.lastDmgT or now) > (P.AggroAfter or 4.0)
@@ -494,7 +497,8 @@ function BotCombatTick(dt)
   if aggro then
     prefD, minD, atkR, specR = 140, 60, 260, 1600
     -- long stalemate (targets across lava): allow crossing lava while healthy
-    if now - (C.lastDmgT or now) > 8 and CurrentRun.Hero.Health / CurrentRun.Hero.MaxHealth > 0.5 then C.lavaOkUntil = now + 3 end
+    local inBoss = string.find(CurrentRun.CurrentRoom.Name or "", "Boss") ~= nil
+    if not inBoss and now - (C.lastDmgT or now) > 8 and CurrentRun.Hero.Health / CurrentRun.Hero.MaxHealth > 0.5 then C.lavaOkUntil = now + 3 end
   end
 
   -- target: nearest (bosses preferred when nothing is very close)

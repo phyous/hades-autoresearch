@@ -124,3 +124,9 @@
 - **God Mode chain1 reached Hades (D_Boss01)** at level 19 (58% DR), 3 bosses down, died in the fight (bident strike/
   spin, HadesAmmo, cast beam). Elysium stall: Thanatos encounter — the devotion pre-collect rule talked to Thanatos
   mid-fight, burning his interaction tries. Fix: pre-collect boons only during encounters.
+- **r27_lavafix:** **39.0 (best)**, 17 boss kills in 16 runs (some past the Hydra); mean 23 rooms.
+- **r28_thanatos:** see summary. God Mode chain1 reached Hades again (level 21, 62% DR).
+  Eurydice room (B_Story01) deaths: she blocks the exit (non-combat story encounter) and sits past a lava pool; A* only
+  used known-safe cells (sparse there) so it fell back to engine pathing through lava.
+- **H20 (r29):** A* may cross unexplored cells (cost 2.5) but never known lava (bounded search box); aggro HP-progress
+  ignores invulnerable enemies (Hydra phases) and never unlocks lava-crossing in boss rooms.
