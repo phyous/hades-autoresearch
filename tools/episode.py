@@ -32,10 +32,11 @@ def prepare_instance(inst):
 def kill_instance(inst):
     subprocess.run(["pkill", "-9", "-f", f"HADESBOT_INST={inst} "], check=False)
 
-def run(seed, params, record=None, sim=1.0, max_min=60, log_path=None, quiet=False, keep_on_stall=False, inst=0, install=True):
+def run(seed, params, record=None, sim=1.0, max_min=60, log_path=None, quiet=False, keep_on_stall=False, inst=0, install=True, bot_file=None):
     params = dict(params or {}); params["SimSpeed"] = sim
     flags = {"AutoStart": True, "Seed": seed, "BotParams": params}
     if record: flags["Record"] = record
+    if bot_file: flags["BotFile"] = bot_file
     idir = prepare_instance(inst)
     open(os.path.join(idir, "flags.lua"), "w").write("return " + lua_val(flags) + "\n")
     if install:

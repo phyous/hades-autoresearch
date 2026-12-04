@@ -15,3 +15,11 @@
   in-process (100% original assets by construction).
 
 ## Log
+- **r00_baseline** (8 train seeds, sim 3x): mean score 13; 5/7 runs *stalled* (flow bugs), not deaths.
+  Damage: dodges mistimed (1297 dmg landed on telegraphs we dashed for), spike traps 250, crystal beams 322.
+- **r01_flowfix** (fountain/door final approach): mean 18.1, 3/8 beat Fury 1, but 7/8 still stall on doors
+  (pathing blocked by breakable rocks; PostBoss exit up stairs). Contaminated: Bot.lua edited mid-run →
+  now every experiment snapshots its own Bot.lua.
+- **H2 (r02):** nav unstick (sidestep + swing), shop item tracking (buy heals when <65% HP),
+  combat v2 (fire-moment hook: backpedal during close windups, dash at impact, perpendicular sidestep vs
+  ranged fire/beams, trap repulsion).

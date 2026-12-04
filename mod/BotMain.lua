@@ -50,7 +50,7 @@ if not BotReplStarted then BotReplStarted = true thread(BotReplPoll) end
 
 -- 4) bot logic (hot-reloadable via REPL: BotReload())
 function BotReload()
-  local botChunk, berr = loadfile(BotRoot .. "/mod/Bot.lua")
+  local botChunk, berr = loadfile(BotFlags.BotFile or (BotRoot .. "/mod/Bot.lua"))
   if botChunk then botChunk() blog("Bot.lua (re)loaded") return true else blog("Bot.lua load error: " .. tostring(berr)) return false end
 end
 BotReload()

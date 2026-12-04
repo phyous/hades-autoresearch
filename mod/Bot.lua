@@ -29,6 +29,12 @@ BotDefaultParams = {
   DashLead = 0.18,          -- dash this long before estimated impact
   DashCooldown = 0.45,
   ContactDashDist = 120,
+  MeleeThreatDist = 330,   -- telegraphs from enemies closer than this are treated as melee lunges
+  ThreatWeight = 1.6,      -- backpedal strength during a close windup
+  SidestepTime = 0.7,      -- seconds to sidestep after a ranged enemy fires at us
+  SidestepWeight = 1.4,
+  HazardRadius = 170,
+  HazardWeight = 2.0,
   -- misc
   StuckTime = 0.6,
 }
@@ -146,6 +152,19 @@ function AttackOnce(enemy, currentRun, targetId, weaponAIData, ...)
   return BotOrigAttackOnce(enemy, currentRun, targetId, weaponAIData, ...)
 end
 
+BotFires = BotFires or {}
+if not BotOrigAttackerFireWeapon then BotOrigAttackerFireWeapon = AttackerFireWeapon end
+function AttackerFireWeapon(enemy, weaponAIData, currentRun, targetId, ...)
+  if enemy and enemy.ObjectId then
+    local l = GetLocation({ Id = enemy.ObjectId })
+    BotFires[enemy.ObjectId] = { t = _worldTime, x = l and l.X, y = l and l.Y, weapon = weaponAIData and weaponAIData.WeaponName,
+      target = targetId, dur = (weaponAIData and (weaponAIData.FireDuration or 0)) or 0 }
+    local tg = BotTelegraphs[enemy.ObjectId]
+    if tg then tg.impact = math.min(tg.impact or 1e9, _worldTime + ((weaponAIData and weaponAIData.PreFireDuration) or 0)) end
+  end
+  return BotOrigAttackerFireWeapon(enemy, weaponAIData, currentRun, targetId, ...)
+end
+
 ------------------------------------------------------------------------------------------
 -- Combat controller (one tick)
 ------------------------------------------------------------------------------------------
@@ -236,34 +255,68 @@ function BotCombatTick(dt)
     mx, my = C.stuckDir[1], C.stuckDir[2]
   end
 
-  -- dodge: telegraphed attack close by, or contact
-  local wantDash = false
-  if now - C.lastDash > P.DashCooldown then
-    if enemies[1].d < P.ContactDashDist then wantDash = true end
-    if P.DodgeOnTelegraph then
-      for _, en in ipairs(enemies) do
-        local tg = BotTelegraphs[en.id]
-        if tg and not tg.dodged and tg.impact and (tg.impact - now) < P.DashLead and (tg.impact - now) > -0.15 and en.d < math.min(P.TelegraphDodgeDist, (tg.range or 300) + 150) then wantDash = true tg.dodged = true break end
+  -- threats ---------------------------------------------------------------------------
+  local wantDash, dashFrom = false, nil
+  for _, en in ipairs(enemies) do
+    local tg = BotTelegraphs[en.id]
+    if tg and tg.impact and now < tg.impact + 0.35 and (tg.target == nil or tg.target == h) then
+      if en.d < P.MeleeThreatDist then
+        -- close windup: back away now, dash at impact
+        mx = mx - en.dx / en.d * P.ThreatWeight
+        my = my - en.dy / en.d * P.ThreatWeight
+        if not tg.dodged and (tg.impact - now) < P.DashLead and en.d < (tg.range or 300) + 120 then
+          wantDash, dashFrom = true, en
+          tg.dodged = true
+        end
+      end
+    end
+    local f = BotFires[en.id]
+    if f and f.x and now - f.t < P.SidestepTime + (f.dur or 0) and en.d >= P.MeleeThreatDist * 0.8 then
+      -- ranged shot/beam toward us: step perpendicular to the line of fire, away from it
+      local lx, ly = hl.X - f.x, hl.Y - f.y
+      local ld = math.sqrt(lx * lx + ly * ly) + 1e-3
+      local px, py = -ly / ld, lx / ld
+      f.side = f.side or ((math.random() < 0.5) and 1 or -1)
+      mx = mx + px * P.SidestepWeight * f.side
+      my = my + py * P.SidestepWeight * f.side
+      if not f.dashed and en.d < 280 and now - f.t < 0.15 then wantDash, dashFrom, f.dashed = true, en, true end
+    end
+  end
+  -- hazards (traps, lava, blast cubes)
+  for id, e in pairs(ActiveEnemies or {}) do
+    if isHazard(e) then
+      local l = loc(id)
+      if l and l.X then
+        local dx, dy = hl.X - l.X, hl.Y - l.Y
+        local d = math.sqrt(dx * dx + dy * dy) + 1e-3
+        if d < P.HazardRadius then
+          local w = P.HazardWeight * (P.HazardRadius - d) / P.HazardRadius
+          mx, my = mx + dx / d * w, my + dy / d * w
+        end
       end
     end
   end
+  if enemies[1].d < P.ContactDashDist then wantDash, dashFrom = true, enemies[1] end
+  if now - C.lastDash < P.DashCooldown then wantDash = false end
 
   local attackAngle = angleTo(target.dx, target.dy)
+  local threatened = math.abs(mx) + math.abs(my) > 1.6
   if wantDash then
-    -- dash away from the threat, perpendicular-ish to avoid lines
-    local a = angleTo(-target.dx, -target.dy) + (C.strafeSign or 1) * 35
+    local src = dashFrom or target
+    -- dash perpendicular-away from the attacker (lunges are straight lines)
+    local a = angleTo(-src.dx, -src.dy) + (C.strafeSign or 1) * 60
     stickAngle(a, 1)
     press(BTN.A, 0.08)
     C.lastDash = now
-  elseif target.d < P.AttackRange and now - C.lastAttack > P.AttackPulse * 1.5 then
+  elseif not threatened and target.d < P.AttackRange and now - C.lastAttack > P.AttackPulse * 1.5 then
     stickAngle(attackAngle, 0.35)        -- face target (small step) then strike
     press(BTN.X, P.AttackPulse)
     C.lastAttack = now
-  elseif target.d < P.SpecialRange and now - C.lastSpecial > P.SpecialEvery then
+  elseif not threatened and target.d < P.SpecialRange and now - C.lastSpecial > P.SpecialEvery then
     stickAngle(attackAngle, 0.35)
     press(BTN.Y, P.AttackPulse)
     C.lastSpecial = now
-  elseif target.d < P.SpecialRange and now - C.lastCast > P.CastEvery and (CurrentRun.Hero.StoredAmmo == nil or true) then
+  elseif target.d < P.SpecialRange and now - C.lastCast > P.CastEvery then
     stickAngle(attackAngle, 0.35)
     press(BTN.B, P.AttackPulse)
     C.lastCast = now
@@ -293,20 +346,34 @@ end
 function BotNavTo(id, dist)
   local h = heroId()
   local d = GetDistance({ Id = h, DestinationId = id })
-  if d <= dist then BotNavStop() return true end
+  if d <= dist then BotNavStop() N.unstickUntil = nil return true end
   local now = _worldTime
+  -- unstick phase: manual stick sidestep (+ a swing to break pots/rocks) after pathing stalls
+  if N.unstickUntil and now < N.unstickUntil then
+    stickAngle(N.unstickAngle, 1)
+    padFlush()
+    return false
+  end
   if not N.active or N.target ~= id or now - N.started > 6 then
     BotNavStop()
-    release()
+    pad.lx, pad.ly = 0, 0
+    padFlush()
     AddInputBlock({ Name = "BotNav" })
     Move({ Id = h, DestinationId = id, SuccessDistance = math.max(30, dist * 0.6) })
     N.active, N.target, N.started, N.lastD, N.lastProg = true, id, now, d, now
   end
   if d < N.lastD - 5 then N.lastD, N.lastProg = d, now end
-  if now - N.lastProg > 2.0 then
-    -- no progress: re-issue
+  -- blocked by the target's own collision (fountains, doors): close enough counts as arrived
+  if d < dist + 160 and now - N.lastProg > 0.6 then BotNavStop() return true end
+  if now - N.lastProg > 0.9 then
     BotNavStop()
     N.failures = (N.failures or 0) + 1
+    local toward = GetAngleBetween({ Id = h, DestinationId = id })
+    N.unstickAngle = toward + ((N.failures % 2 == 0) and 75 or -75) + (math.random() - 0.5) * 40
+    N.unstickUntil = now + 0.35 + math.random() * 0.3
+    stickAngle(toward, 0.4)
+    press(BTN.X, 0.08)   -- break whatever breakable is in the way
+    padFlush()
   end
   return false
 end
@@ -418,33 +485,60 @@ end
 local Ign = { ChallengeSwitch = true, WellShop = true, SellTraitShop = true }
 local function alive(id) return IsAlive({ Id = id }) end
 local function useTarget(id, dist)
-  if BotNavTo(id, dist or 105) then
-    pad.lx, pad.ly = 0, 0
-    local now = _screenTime
-    if now - (BotUseState.lastPress or -10) > 0.8 then
-      BotUseState.lastPress = now
-      press(BTN.RB, 0.1)
-      padFlush()
-      return true
-    end
-    padFlush()
+  dist = dist or 105
+  local h = heroId()
+  local U2 = BotUseState
+  if U2.finalId ~= id then U2.finalId, U2.finalT = nil, nil end
+  if U2.finalId == nil then
+    if not BotNavTo(id, dist) then return false end
+    U2.finalId, U2.finalT = id, _screenTime
   end
+  -- final approach with the stick (pathfinding stops at the object's collision edge)
+  local d = GetDistance({ Id = h, DestinationId = id })
+  if d > dist * 0.85 and _screenTime - U2.finalT < 0.6 then
+    stickAngle(GetAngleBetween({ Id = h, DestinationId = id }), 0.7)
+    padFlush()
+    return false
+  end
+  pad.lx, pad.ly = 0, 0
+  local now = _screenTime
+  if now - (U2.lastPress or -10) > 0.8 then
+    U2.lastPress = now
+    press(BTN.RB, 0.1)
+    padFlush()
+    U2.finalId = nil
+    return true
+  end
+  padFlush()
   return false
 end
 
-BotShopPrefs = BotShopPrefs or { RoomRewardMaxHealthDrop = 60, StackUpgrade = 45, WeaponUpgrade = 50, Boon = 40,
-  RoomRewardHealDrop = 30, HermesUpgrade = 25 }
+BotShopPrefs = BotShopPrefs or { RoomRewardMaxHealthDrop = 55, StackUpgradeDrop = 45, StackUpgradeDropRare = 60,
+  WeaponUpgradeDrop = 50, Boon = 45, RandomLoot = 35, BlindBoxLoot = 30, HermesUpgradeDrop = 30, StoreRewardRandomStack = 35,
+  StoreTrialUpgradeDrop = 25, RoomRewardHealDrop = 8 }
 
-local function shopValue(obj)
-  local nm = obj.Name or ""
-  if string.find(nm, "Upgrade") and LootData[nm] and LootData[nm].GodLoot then return BotShopPrefs.Boon end
-  if nm == "StackUpgrade" or nm == "WeaponUpgrade" or nm == "HermesUpgrade" then return BotShopPrefs[nm] end
-  if string.find(nm, "HealDrop") then
-    local hp = CurrentRun.Hero.Health / CurrentRun.Hero.MaxHealth
-    return hp < 0.6 and 70 or 5
+-- remember what each shop item is as it spawns
+BotStoreItems = BotStoreItems or {}
+if not BotOrigSpawnStoreItemInWorld then BotOrigSpawnStoreItemInWorld = SpawnStoreItemInWorld end
+function SpawnStoreItemInWorld(itemData, kitId, ...)
+  local store = CurrentRun.CurrentRoom.Store
+  local n0 = (store and store.SpawnedStoreItems and #store.SpawnedStoreItems) or 0
+  local r = BotOrigSpawnStoreItemInWorld(itemData, kitId, ...)
+  store = CurrentRun.CurrentRoom.Store
+  if store and store.SpawnedStoreItems and #store.SpawnedStoreItems > n0 then
+    local it = store.SpawnedStoreItems[#store.SpawnedStoreItems]
+    BotStoreItems[it.ObjectId] = { name = itemData.Name, type = itemData.Type, cost = it.Cost }
   end
-  for k, v in pairs(BotShopPrefs) do if string.find(nm, k) then return v end end
-  return 0
+  return r
+end
+
+local function shopValue(id)
+  local info = BotStoreItems[id] or {}
+  local nm = info.name or ""
+  local hp = CurrentRun.Hero.Health / CurrentRun.Hero.MaxHealth
+  if nm == "RoomRewardHealDrop" then return hp < 0.65 and 90 or (hp < 0.85 and 20 or 0) end
+  if info.type == "Boon" then return BotShopPrefs.Boon end
+  return BotShopPrefs[nm] or 0
 end
 
 local U = BotUseState or { tries = {} }
@@ -473,9 +567,8 @@ function BotCollectTick()
     local bv = 0
     for _, it in pairs(store.SpawnedStoreItems) do
       local id = it.ObjectId
-      local obj = (LootObjects and LootObjects[id]) or (ActivatedObjects and ActivatedObjects[id]) or it
-      if id and alive(id) and it.Cost and it.Cost <= CurrentRun.Money and (U.tries[id] or 0) <= 6 then
-        local v = shopValue(obj) - it.Cost * 0.05
+      if id and alive(id) and it.Cost and it.Cost <= CurrentRun.Money and (U.tries[id] or 0) <= 3 then
+        local v = shopValue(id) - it.Cost * 0.05
         if v > bv and v > 10 then best, bv = id, v end
       end
     end
@@ -483,7 +576,7 @@ function BotCollectTick()
   if not best then return false end
   if useTarget(best, 100) then
     U.tries[best] = (U.tries[best] or 0) + 1
-    BotRunLog("use", tostring(best), tostring(((ActivatedObjects or {})[best] or (LootObjects or {})[best] or {}).Name))
+    BotRunLog("use", tostring(best), tostring(((ActivatedObjects or {})[best] or (LootObjects or {})[best] or {}).Name or (BotStoreItems[best] or {}).name))
   end
   return true
 end
@@ -492,7 +585,7 @@ end
 -- Exit choice
 ------------------------------------------------------------------------------------------
 BotDoorPrefs = BotDoorPrefs or { Boon = 50, StackUpgrade = 42, WeaponUpgrade = 48, RoomRewardMaxHealthDrop = 40,
-  Shop = 30, RoomRewardHealDrop = 10, HermesUpgrade = 30, TrialUpgrade = 35, Story = 15,
+  Shop = 30, RoomRewardHealDrop = 10, HermesUpgrade = 30, TrialUpgrade = 35, Devotion = 30, Story = 15,
   RoomRewardMoneyDrop = 18, RoomRewardMetaPointDrop = 5, GemDrop = 4, LockKeyDrop = 4, GiftDrop = 6 }
 
 function BotDoorScore(door)
@@ -522,7 +615,8 @@ function BotExitTick()
     U.chosenDoor = best
     BotRunLog("door", tostring(OfferedExitDoors[best].Room and OfferedExitDoors[best].Room.Name), table.concat(info, ","))
   end
-  if useTarget(best, 120) then
+  local door = OfferedExitDoors[best]
+  if useTarget(best, math.max(120, (door.InteractDistance or 0) * 0.7)) then
     U.tries[best] = (U.tries[best] or 0) + 1
   end
   return true
@@ -677,6 +771,7 @@ end
 function BotHitLogger(args)
   if not (CurrentRun and CurrentRun.Hero) then return end
   if args.TriggeredByTable ~= CurrentRun.Hero then return end
+  if args.AttackerTable == CurrentRun.Hero or args.AttackerName == "_PlayerUnit" then return end
   local dmg = args.DamageAmount or 0
   if dmg <= 0 or args.IsInvulnerable then return end
   local tg = args.AttackerId and BotTelegraphs[args.AttackerId]

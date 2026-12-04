@@ -54,7 +54,9 @@ def main():
     seeds = parse_seeds(a.seeds)
     out_dir = os.path.join(ROOT, "runs", a.name); os.makedirs(out_dir, exist_ok=True)
     json.dump({"params": params, "seeds": seeds, "sim": a.sim}, open(os.path.join(out_dir, "config.json"), "w"), indent=1)
-    import subprocess
+    import subprocess, shutil
+    bot_file = os.path.join(out_dir, "Bot.lua")
+    shutil.copy(os.path.join(ROOT, "mod", "Bot.lua"), bot_file)
     subprocess.run([os.path.join(ROOT, "tools", "install_mod.sh")], check=True, capture_output=True)
     free = list(range(1, a.workers + 1))
     import threading
@@ -62,7 +64,7 @@ def main():
     def job(seed):
         with lock: inst = free.pop()
         try:
-            r = episode.run(seed, params, sim=a.sim, max_min=a.max_min, quiet=True, inst=inst, install=False)
+            r = episode.run(seed, params, sim=a.sim, max_min=a.max_min, quiet=True, inst=inst, install=False, bot_file=bot_file)
         finally:
             with lock: free.append(inst)
         sc = score_run(r); r["score"] = sc
