@@ -305,6 +305,14 @@ end
 function BotLavaSteer(hl)
   local now = _worldTime
   local fx, fy = nil, nil
+  -- don't get trapped in a flee loop: after ~2.5s of continuous fleeing, ignore lava for 3s
+  if now < (BotLava.suppressUntil or -1) then return nil, nil, 0, 0 end
+  if now < BotLava.fleeUntil then
+    BotLava.fleeStart = BotLava.fleeStart or now
+    if now - BotLava.fleeStart > 2.5 then BotLava.suppressUntil = now + 3 BotLava.fleeStart = nil return nil, nil, 0, 0 end
+  else
+    BotLava.fleeStart = nil
+  end
   if now < BotLava.fleeUntil and BotLava.fleeTo then
     local dx, dy = BotLava.fleeTo.x - hl.X, BotLava.fleeTo.y - hl.Y
     local d = math.sqrt(dx * dx + dy * dy)
@@ -895,6 +903,18 @@ function BotExitTick()
     BotRunLog("door", tostring(OfferedExitDoors[best].Room and OfferedExitDoors[best].Room.Name), table.concat(info, ","))
   end
   local door = OfferedExitDoors[best]
+  -- Styx hub: Cerberus blocks the bridge to Hades; give him the Satyr Sack (talk to him) first
+  if CurrentRun.CurrentRoom.Name == "D_Hub" and door.Room and door.Room.Name == "D_Boss01" and not U.cerberusDone then
+    local cid = GetClosestUnitOfType({ Id = heroId(), DestinationNames = { "NPC_Cerberus_Field_01" } })
+    if cid and cid > 0 and IsAlive({ Id = cid }) and (U.cerberusTries or 0) < 6 then
+      if useTarget(cid, 100) then
+        U.cerberusTries = (U.cerberusTries or 0) + 1
+        BotRunLog("use", tostring(cid), "Cerberus")
+      end
+      return true
+    end
+    U.cerberusDone = true
+  end
   -- navigation fallback: some exits (stairs, PostBoss halls) are hard to reach exactly; after repeated
   -- presses near the door, invoke the door's own use handler (same as the Use button on it).
   U.doorSince = U.doorSince or _worldTime
@@ -979,6 +999,7 @@ function BotMainLoop(gen)
         U.chosenDoor = nil
         U.doorSince = nil
         U.fallbackT = nil
+        U.cerberusDone, U.cerberusTries = nil, nil
         BotRunLog("room", room)
       end
       if _screenTime - (U.lastProgT or 0) > 10 then

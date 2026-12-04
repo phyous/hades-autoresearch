@@ -63,3 +63,8 @@
   orchestrator into `lava_maps.lua` keyed by room+flip, loaded at boot → the bot learns room geometry across
   episodes. A mapping phase uses debug-invulnerable runs (seeds 2000+, never used for evaluation) to harvest
   maps faster; lava contact registers even while invulnerable.
+- **Coverage (debug-invulnerable, seed 1003):** full flow verified end to end — Tartarus → Asphodel (Hydra; fixed
+  NaN-located spawns poisoning target selection) → Elysium → Styx hub/tunnels (fixed: talk to Cerberus to hand over
+  the Satyr Sack) → **Hades defeated → RunClear → `runend win`**. Also fixed an infinite lava-flee loop (cap 2.5s).
+  Mapping phase m01 (16 invulnerable runs, seeds 2000-2015): 67 rooms mapped, 244 lava cells, 1830 safe cells.
+- **H9 (r13):** current policy + learned lava maps.
