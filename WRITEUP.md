@@ -116,6 +116,55 @@ Things that only showed up through instrumentation:
   a save the bot itself wrote resumed with "episode ended". The bot now clears its own globals after
   a restore.
 
+| r27 | lava maps from evidence counts (the Hydra arena had been branded "all lava") | 39 | 2 runs reach Theseus & Asterius |
+| r29 | A* through unexplored cells (never known lava); Hydra aggro fixes | **42.9** | 19 boss kills in 16 runs; **one run reached Hades** |
+
 ## Results
 
-(filled in at the end of the campaign)
+### The winning run (video)
+- **Run:** God Mode chain 3, seed 10306.
+- **Result:** Hades defeated after 58 rooms, about 62 minutes of game time (21 minutes of wall time at 3x simulation).
+- **Route:** Tartarus (Tisiphone) → Asphodel (Bone Hydra) → Elysium (Theseus & Asterius) → Styx
+  (13 tunnel rooms, Satyr Sack, Cerberus) → Hades. Weapon: Shield of Chaos.
+- **Controls:** the bot played every fight and every dash through the virtual gamepad.
+- **Fallback used:** the door-use fallback 12 times (stairs and exits it couldn't walk into exactly).
+- **Videos** (in `~/workspace/hades-autoresearch-data/deliverables/`):
+  - `hades_bot_winning_run_12x.mp4`: the whole run, 5:12 at 12x game speed;
+  - `hades_bot_final_fight_3x.mp4`: the Hades fight, 2:34 at 3x.
+- A second God Mode chain also won (seed 10308, 57 rooms).
+
+**About God Mode.** Both winning runs had Hades' built-in **God Mode** accessibility option on. It gives 20%
+damage resistance, plus 2% per death, capped at 80%, and the counter persists in the save. I used it the way
+the game intends: each God Mode "chain" kept playing consecutive runs in its own save (death → House →
+new run), so resistance grew with deaths, exactly as it would for a player. The winning run started at
+level 23, which is **66% damage resistance**. Nothing else was modified: no stat edits, no invulnerability,
+no skipped fights.
+
+### Without God Mode
+On the 16 training seeds the best policy (r29) averages **25 rooms and 1.2 boss kills per run**. Every run
+beats the first Fury. About a third reach Elysium, and one reached Hades. It has **not** won a run without
+God Mode yet. The remaining gap is mostly HP economy: the bot arrives at the Hydra and later bosses with its
+Death Defiances already spent.
+
+Locked final test (fresh seeds 20000–20031, never used for tuning, current policy, no God Mode):
+FINAL_TEST_PLACEHOLDER
+
+### Honest list of non-gamepad actions
+| What | Why |
+|---|---|
+| Menus (boon choice, the run-clear screen) | The bot injects the chosen button into the game's own screen-input loop, which is equivalent to a click. Dialogue is advanced with the gamepad's A button. |
+| Out-of-combat walking | Engine `Move` pathfinding or the bot's own A* over learned safe cells, then a final approach with the stick and RB to interact. |
+| Door / pickup fallbacks | After 4–5 failed presses next to an object, the bot calls that object's own use handler (`AttemptUseDoor`, `HandleLootPickup`, `PurchaseConsumableItem`). This is logged as `door_fallback` / `use_fallback`. |
+| Starting a run | The courtyard exit's own `StartOver()` at 0 Heat. |
+| Debug invulnerability | Used **only** in separate mapping and coverage runs, never in evaluations or the winning runs. |
+
+### How to run it
+```sh
+tools/install_mod.sh                                         # adds Import "BotMain.lua" to RoomManager.lua
+python3 tools/episode.py --seed 123 --sim 3 --record out.ts  # one recorded episode
+python3 tools/evaluate.py --name exp --seeds 1000-1015 --workers 5 --sim 3
+python3 tools/godmode_chain.py --chains 4 --sim 3            # God Mode track
+python3 tools/make_video.py out.ts out.mp4 --speed 4 --caption "..."
+```
+Steam's "Verify integrity of game files" restores the vanilla scripts. Your own save (Profile1) was never
+written: it was backed up first, and the bot only ever played in Profile2 or in throwaway homes.
