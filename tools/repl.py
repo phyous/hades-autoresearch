@@ -2,11 +2,16 @@
 """Send Lua to the running game: tools/repl.py 'return CurrentRun.Hero.Health'  (or -f file.lua)
 Waits for the REPL[n] line in /tmp/hadesbot_native.log and prints it."""
 import os, sys, time, glob
-D = "/tmp/hbrepl"; os.makedirs(D, exist_ok=True)
-code = open(sys.argv[2]).read() if sys.argv[1] == "-f" else sys.argv[1]
+args = sys.argv[1:]
+inst = None
+if args and args[0] == "--inst": inst = args[1]; args = args[2:]
+DATA = os.path.expanduser("~/workspace/hades-autoresearch-data")
+D = os.path.join(DATA, f"inst{inst}", "repl") if inst is not None else "/tmp/hbrepl"
+os.makedirs(D, exist_ok=True)
+code = open(args[1]).read() if args[0] == "-f" else args[0]
 ns = [int(os.path.basename(p)[:-4]) for p in glob.glob(D + "/*.lua")]
 n = max(ns) + 1 if ns else 1
-log = "/tmp/hadesbot_native.log"
+log = os.path.join(DATA, f"inst{inst}", "native.log") if inst is not None else "/tmp/hadesbot_native.log"
 start = os.path.getsize(log) if os.path.exists(log) else 0
 open(f"{D}/{n}.lua.tmp", "w").write(code); os.rename(f"{D}/{n}.lua.tmp", f"{D}/{n}.lua")
 t0 = time.time()

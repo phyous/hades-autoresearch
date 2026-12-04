@@ -666,3 +666,20 @@ thread(function()
     waitScreenTime(0.5)
   end
 end)
+
+-- damage attribution (for research): which attacks hurt us
+if not BotHitHooked then
+  BotHitHooked = true
+  OnHit{ function(args)
+    if BotHitLogger then BotHitLogger(args) end
+  end }
+end
+function BotHitLogger(args)
+  if not (CurrentRun and CurrentRun.Hero) then return end
+  if args.TriggeredByTable ~= CurrentRun.Hero then return end
+  local dmg = args.DamageAmount or 0
+  if dmg <= 0 or args.IsInvulnerable then return end
+  local tg = args.AttackerId and BotTelegraphs[args.AttackerId]
+  BotRunLog("hit", tostring(args.AttackerName or "?") .. "/" .. tostring(args.SourceWeapon or "?"),
+    string.format("%d tg=%s dodged=%s", dmg, tostring(tg ~= nil), tostring(tg and tg.dodged)))
+end

@@ -45,7 +45,7 @@ static int g_pad_index = -1;
 
 static FILE *g_log = NULL;
 static void blog(const char *fmt, ...) {
-  if (!g_log) { g_log = fopen("/tmp/hadesbot_native.log", "a"); if (!g_log) return; setvbuf(g_log, NULL, _IOLBF, 0); }
+  if (!g_log) { const char *lp = getenv("HADESBOT_LOG"); g_log = fopen(lp ? lp : "/tmp/hadesbot_native.log", "a"); if (!g_log) return; setvbuf(g_log, NULL, _IOLBF, 0); }
   va_list ap; va_start(ap, fmt); vfprintf(g_log, fmt, ap); va_end(ap); fputc('\n', g_log);
 }
 static double now_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
@@ -194,6 +194,12 @@ static int l_snap(lua_State *L) {
   snprintf(g_snap_path, sizeof g_snap_path, "%s", p ? p : "/tmp/hades_snap.png");
   g_snap_requested = 1; return 0;
 }
+static int l_env(lua_State *L) {
+  const char *n = p_tolstring(L, 1, NULL);
+  const char *v = n ? getenv(n) : NULL;
+  if (v) p_pushstring(L, v); else p_pushboolean(L, 0);
+  return 1;
+}
 static int l_frames(lua_State *L) { p_pushnumber(L, (double)g_frame_counter); return 1; }
 static int l_recframes(lua_State *L) { p_pushnumber(L, (double)g_frames_written); return 1; }
 
@@ -207,7 +213,7 @@ static void register_lua(void) {
   if (!L) return;
   struct { const char *n; lua_CFunction f; } fns[] = {
     {"BotNative_Log", l_log}, {"BotNative_Time", l_time}, {"BotNative_Pad", l_pad},
-    {"BotNative_Record", l_record}, {"BotNative_Snap", l_snap}, {"BotNative_RecFrames", l_recframes}, {"BotNative_Frames", l_frames},
+    {"BotNative_Record", l_record}, {"BotNative_Snap", l_snap}, {"BotNative_RecFrames", l_recframes}, {"BotNative_Frames", l_frames}, {"BotNative_Env", l_env},
   };
   for (unsigned i = 0; i < sizeof fns / sizeof fns[0]; i++) { p_pushcclosure(L, fns[i].f, 0); p_setglobal(L, fns[i].n); }
   ensure_pad();

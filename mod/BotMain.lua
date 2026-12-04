@@ -10,8 +10,10 @@ BotLog = blog
 local okInit = loadfile("/hadesbot/init")
 blog("native init: " .. tostring(okInit ~= nil) .. " pad=" .. tostring(BotNative_Pad ~= nil))
 
--- runtime flags (written by the orchestrator)
-local fchunk = loadfile(BotDataRoot .. "/flags.lua")
+-- runtime flags (written by the orchestrator); per-instance overrides via env
+BotInstanceDir = (BotNative_Env and BotNative_Env("HADESBOT_DIR")) or BotDataRoot
+BotReplDir = (BotNative_Env and BotNative_Env("HADESBOT_REPL")) or BotReplDir
+local fchunk = loadfile(BotInstanceDir .. "/flags.lua")
 BotFlags = (fchunk and fchunk()) or {}
 
 -- 2) restore the player's save state (equivalent of Main Menu -> Continue)
