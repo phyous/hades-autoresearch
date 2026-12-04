@@ -1,6 +1,7 @@
 -- HadesBot entry point (imported at the end of RoomManager.lua by tools/install_mod.sh)
 BotRoot = "/Users/py/workspace/hades-autoresearch"
 BotDataRoot = "/Users/py/workspace/hades-autoresearch-data"
+BotReplDir = "/tmp/hbrepl"
 
 local function blog(s) if BotNative_Log then BotNative_Log(s) end print("BOT " .. s) end
 BotLog = blog
@@ -15,17 +16,39 @@ BotFlags = (fchunk and fchunk()) or {}
 
 -- 2) restore the player's save state (equivalent of Main Menu -> Continue)
 if GameState == nil and not BotFlags.NoRestore then
-  local chunk, err = loadfile(BotDataRoot .. "/profile1_state.lua")
+  local chunk, err = loadfile(BotFlags.StateFile or (BotDataRoot .. "/profile1_state.lua"))
   if chunk then
     local wt, st = _worldTime, _screenTime
     Load(chunk())
-    _worldTime, _screenTime = wt, st   -- engine re-syncs its clock after a real load; do the same
-    blog("restored save: runs=" .. tostring(GameState and #GameState.RunHistory) .. " cleared=" .. tostring(GetNumRunsCleared and GetNumRunsCleared()))
+    _worldTime, _screenTime = wt, st   -- the engine re-syncs its clock after a real load; do the same
+    blog("restored save: runs=" .. tostring(GameState and #GameState.RunHistory))
   else
     blog("save restore failed: " .. tostring(err))
   end
 end
 
--- 3) bot logic (reloadable)
-local botChunk, berr = loadfile(BotRoot .. "/mod/Bot.lua")
-if botChunk then botChunk() else blog("Bot.lua load error: " .. tostring(berr)) end
+-- 3) live REPL: executes /tmp/hbrepl/<n>.lua in order (screen-time poll, survives pauses)
+BotReplNext = BotReplNext or 1
+function BotReplPoll()
+  while true do
+    local chunk, err = loadfile(BotReplDir .. "/" .. BotReplNext .. ".lua")
+    if chunk then
+      local n = BotReplNext
+      BotReplNext = BotReplNext + 1
+      local ok, res = pcall(chunk)
+      blog("REPL[" .. n .. "] " .. (ok and "ok " or "ERR ") .. tostring(res))
+    elseif err and not string.find(err, "cannot open") then
+      blog("REPL[" .. BotReplNext .. "] syntax " .. tostring(err))
+      BotReplNext = BotReplNext + 1
+    end
+    waitScreenTime(0.2)
+  end
+end
+if not BotReplStarted then BotReplStarted = true thread(BotReplPoll) end
+
+-- 4) bot logic (hot-reloadable via REPL: BotReload())
+function BotReload()
+  local botChunk, berr = loadfile(BotRoot .. "/mod/Bot.lua")
+  if botChunk then botChunk() blog("Bot.lua (re)loaded") return true else blog("Bot.lua load error: " .. tostring(berr)) return false end
+end
+BotReload()

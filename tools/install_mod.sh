@@ -9,4 +9,5 @@ cp "$BK/RoomManager.lua" "$S/RoomManager.lua"
 printf '\nImport "BotMain.lua"\n' >> "$S/RoomManager.lua"
 cp "$R/mod/BotMain.lua" "$S/BotMain.lua"
 rm -f "$S/BotProbe.lua"
+rm -rf /tmp/hbrepl; mkdir -p /tmp/hbrepl
 echo "mod installed"

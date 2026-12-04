@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Run one Hades episode with the bot and return a JSON summary.
+
+usage: tools/episode.py --seed 123 [--params params.json] [--record out.ts] [--sim 3] [--max-min 60]
+"""
+import argparse, json, os, re, subprocess, sys, time, signal, pty, select
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA = os.path.expanduser("~/workspace/hades-autoresearch-data")
+GAME = os.path.expanduser("~/Library/Application Support/Steam/steamapps/common/Hades/Game.macOS.app/Contents/MacOS/Game.macOS")
+
+def lua_val(v):
+    if isinstance(v, bool): return "true" if v else "false"
+    if isinstance(v, (int, float)): return repr(v)
+    if isinstance(v, str): return json.dumps(v)
+    if isinstance(v, dict): return "{" + ", ".join(f"[{json.dumps(k)}] = {lua_val(x)}" for k, x in v.items()) + "}"
+    if isinstance(v, list): return "{" + ", ".join(lua_val(x) for x in v) + "}"
+    raise TypeError(v)
+
+def run(seed, params, record=None, sim=1.0, max_min=60, log_path=None, quiet=False, keep_on_stall=False):
+    params = dict(params or {}); params["SimSpeed"] = sim
+    flags = {"AutoStart": True, "Seed": seed, "BotParams": params}
+    if record: flags["Record"] = record
+    open(os.path.join(DATA, "flags.lua"), "w").write("return " + lua_val(flags) + "\n")
+    subprocess.run([os.path.join(ROOT, "tools", "install_mod.sh")], check=True, capture_output=True)
+    subprocess.run(["pkill", "-9", "-x", "Game.macOS"], check=False)
+    time.sleep(1)
+    nlog = "/tmp/hadesbot_native.log"
+    if os.path.exists(nlog): os.remove(nlog)
+    env = dict(os.environ, SteamAppId="1145360", SteamGameId="1145360",
+               DYLD_INSERT_LIBRARIES=os.path.join(ROOT, "native", "hadesbot.dylib"))
+    master, slave = pty.openpty()
+    p = subprocess.Popen([GAME], cwd=os.path.dirname(GAME), stdout=slave, stderr=slave, stdin=subprocess.DEVNULL, env=env, start_new_session=True)
+    os.close(slave)
+    t0 = time.time(); buf = b""; events = []; result = None; last_ev = time.time()
+    out = open(log_path or "/tmp/hades_episode_game.log", "wb")
+    try:
+        while time.time() - t0 < max_min * 60:
+            r, _, _ = select.select([master], [], [], 1.0)
+            if r:
+                try: chunk = os.read(master, 65536)
+                except OSError: break
+                if not chunk: break
+                out.write(chunk); buf += chunk
+                *lines, buf = buf.split(b"\n")
+                for ln in lines:
+                    s = ln.decode("utf-8", "replace").rstrip("\r")
+                    if s.startswith("BOT EV "):
+                        last_ev = time.time()
+                        events.append({"t": round(time.time() - t0, 1), "ev": s[7:]})
+                        if not quiet: print(f"[{time.time()-t0:6.0f}s] {s[7:]}", flush=True)
+                        if s.startswith("BOT EV runend"):
+                            result = s.split()[3]
+                    elif not quiet and ("BotStep error" in s or "unknown screen" in s or "load error" in s):
+                        print(f"[{time.time()-t0:6.0f}s] {s}", flush=True)
+            if result:
+                time.sleep(3 if result == "dead" else 8)
+                break
+            if p.poll() is not None: result = "crash"; break
+            if time.time() - last_ev > 120: result = "stall"; break
+    finally:
+      if not (keep_on_stall and result == "stall"):
+        try: os.killpg(p.pid, signal.SIGKILL)
+        except Exception: p.kill()
+      out.close()
+    rooms = [e for e in events if e["ev"].startswith("room ")]
+    depth = 0
+    started = False
+    for e in events:
+        if e["ev"].startswith("episode_start"): started = True; continue
+        if not started: continue
+        m = re.search(r"depth=(\d+)", e["ev"])
+        if m: depth = max(depth, int(m.group(1)))
+    last_room = rooms[-1]["ev"].split()[1] if rooms else None
+    return {"seed": seed, "result": result or "timeout", "depth": depth, "rooms": len(rooms), "last_room": last_room,
+            "wall_s": round(time.time() - t0), "events": events}
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--params", default=None)
+    ap.add_argument("--record", default=None)
+    ap.add_argument("--sim", type=float, default=1.0)
+    ap.add_argument("--max-min", type=float, default=60)
+    ap.add_argument("--out", default=None)
+    ap.add_argument("--keep-on-stall", action="store_true")
+    a = ap.parse_args()
+    params = json.load(open(a.params)) if a.params else {}
+    res = run(a.seed, params, a.record, a.sim, a.max_min, keep_on_stall=a.keep_on_stall)
+    summary = {k: v for k, v in res.items() if k != "events"}
+    print(json.dumps(summary))
+    if a.out: json.dump(res, open(a.out, "w"), indent=1)

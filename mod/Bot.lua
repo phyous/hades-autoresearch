@@ -1,58 +1,668 @@
--- v0 smoke test: drive the virtual pad, log weapon events, record a short clip
+-- HadesBot policy (hot-reloadable). The bot acts ONLY through the virtual gamepad for
+-- movement/combat/interaction; menus (boon choice, door choice confirmations) call the same
+-- Lua handlers that the UI buttons call. Perception reads game state (positions, health,
+-- enemy telegraphs) that a human would see on screen.
 local blog = BotLog
-local B = { A=0, B=1, X=2, Y=3, BACK=4, GUIDE=5, START=6, LS=7, RS=8, LB=9, RB=10, UP=11, DOWN=12, LEFT=13, RIGHT=14 }
-BotButtons = B
 
-function BotPad(lx, ly, rx, ry, lt, rt, mask)
-  BotNative_Pad(lx or 0, ly or 0, rx or 0, ry or 0, lt or -1, rt or -1, mask or 0)
+------------------------------------------------------------------------------------------
+-- Parameters (tuned by the outer autoresearch loop; overridable via flags.lua BotParams)
+------------------------------------------------------------------------------------------
+BotDefaultParams = {
+  Weapon = "ShieldWeapon",
+  SimSpeed = 1.0,
+  -- spacing
+  PreferredDist = 330,     -- desired distance to current target
+  MinDist = 210,           -- closer than this to any enemy -> back off
+  CrowdRadius = 420,       -- enemies within this push us away
+  CrowdWeight = 1.0,
+  CenterWeight = 0.35,     -- pull toward the arena centroid (avoid corners)
+  StrafeWeight = 0.55,     -- circle the target when in band
+  -- attacks
+  AttackRange = 260,       -- melee reach for X
+  SpecialRange = 900,      -- ranged special (shield throw / spear throw / rail bomb)
+  SpecialEvery = 1.1,      -- seconds between specials
+  CastEvery = 2.0,
+  AttackPulse = 0.12,
+  -- dodging
+  DodgeOnTelegraph = true,
+  TelegraphDodgeDist = 650, -- consider windups from enemies within this distance
+  DashLead = 0.18,          -- dash this long before estimated impact
+  DashCooldown = 0.45,
+  ContactDashDist = 120,
+  -- misc
+  StuckTime = 0.6,
+}
+
+local P = {}
+function BotApplyParams()
+  P = {}
+  for k, v in pairs(BotDefaultParams) do P[k] = v end
+  for k, v in pairs((BotFlags and BotFlags.BotParams) or {}) do P[k] = v end
+  BotP = P
+end
+BotApplyParams()
+
+------------------------------------------------------------------------------------------
+-- Pad
+------------------------------------------------------------------------------------------
+local BTN = { A = 0, B = 1, X = 2, Y = 3, BACK = 4, START = 6, LS = 7, RS = 8, LB = 9, RB = 10 }
+BotBTN = BTN
+local pad = { lx = 0, ly = 0, held = {}, pulses = {} }
+BotPadState = pad
+
+local function padFlush()
+  local mask = 0
+  local now = _screenTime or 0
+  for b, untilT in pairs(pad.pulses) do
+    if untilT > now then mask = mask + 2 ^ b else pad.pulses[b] = nil end
+  end
+  for b, on in pairs(pad.held) do
+    if on and not pad.pulses[b] then mask = mask + 2 ^ b end
+  end
+  BotNative_Pad(pad.lx, pad.ly, 0, 0, -1, -1, mask)
+end
+BotPadFlush = padFlush
+
+local function stick(x, y)
+  local m = math.sqrt(x * x + y * y)
+  if m > 1 then x, y = x / m, y / m end
+  pad.lx, pad.ly = x, y
+end
+local function stickAngle(deg, mag)
+  local a = math.rad(deg)
+  stick(math.cos(a) * (mag or 1), -math.sin(a) * (mag or 1))
+end
+local function press(b, dur)
+  pad.pulses[b] = (_screenTime or 0) + (dur or 0.1)
+end
+local function release()
+  pad.lx, pad.ly = 0, 0
+  pad.held = {}
+  pad.pulses = {}
+  padFlush()
+end
+BotPress, BotStick, BotStickAngle, BotRelease = press, stick, stickAngle, release
+
+------------------------------------------------------------------------------------------
+-- Perception
+------------------------------------------------------------------------------------------
+local function heroId() return CurrentRun and CurrentRun.Hero and CurrentRun.Hero.ObjectId end
+local function loc(id) return GetLocation({ Id = id }) end
+
+local function isHostile(e)
+  if e == nil or e.IsDead or e.ObjectId == nil then return false end
+  if e.Charmed or e.IsAlly or e.AlwaysTraitor then return false end
+  if e.Health ~= nil and e.Health <= 0 then return false end
+  if e.RequiredKill then return true end
+  -- dangerous non-required units worth killing
+  if e.Name == "HydraTooth" or e.Name == "HadesAmmo" then return true end
+  return false
+end
+local function isHazard(e)
+  if e == nil or e.IsDead or e.ObjectId == nil then return false end
+  if e.AIDisabled then return false end
+  return e.DamageType == "Neutral" and e.GenusName ~= "Breakable" and not e.RequiredKill
+end
+BotIsHazard = isHazard
+BotIsHostile = isHostile
+
+-- Enemy windups (telegraphs): filled by the FireWeaponFromUnit / AI hooks below
+BotTelegraphs = BotTelegraphs or {}
+
+local function scanEnemies(h)
+  local hl = loc(h)
+  local list = {}
+  for id, e in pairs(ActiveEnemies or {}) do
+    if isHostile(e) then
+      local l = loc(id)
+      if l and l.X then
+        local dx, dy = l.X - hl.X, l.Y - hl.Y
+        local d = math.sqrt(dx * dx + dy * dy)
+        table.insert(list, { id = id, e = e, x = l.X, y = l.Y, dx = dx, dy = dy, d = d,
+          boss = e.IsBoss, hp = e.Health or 0 })
+      end
+    end
+  end
+  table.sort(list, function(a, b) return a.d < b.d end)
+  return list, hl
+end
+BotScanEnemies = scanEnemies
+
+------------------------------------------------------------------------------------------
+-- Telegraph hook: wrap the game's enemy attack routine so the bot "sees" windups.
+------------------------------------------------------------------------------------------
+if not BotOrigAttackOnce then BotOrigAttackOnce = AttackOnce end
+function AttackOnce(enemy, currentRun, targetId, weaponAIData, ...)
+  if enemy and enemy.ObjectId and weaponAIData then
+    local pre = weaponAIData.PreAttackDuration
+    if pre == nil and weaponAIData.PreAttackDurationMin then
+      pre = (weaponAIData.PreAttackDurationMin + (weaponAIData.PreAttackDurationMax or weaponAIData.PreAttackDurationMin)) / 2
+    end
+    pre = (pre or 0.5) + (weaponAIData.StopDuration or 0) + (weaponAIData.PreFireDuration or 0)
+    local sm = enemy.SpeedMultiplier or 1
+    BotTelegraphs[enemy.ObjectId] = { t = _worldTime, impact = _worldTime + pre / sm, weapon = weaponAIData.WeaponName or enemy.WeaponName,
+      range = weaponAIData.AIAttackDistance or 300, target = targetId }
+  end
+  return BotOrigAttackOnce(enemy, currentRun, targetId, weaponAIData, ...)
 end
 
-OnWeaponFired{ function(args)
-  if args.OwnerTable == CurrentRun.Hero then blog("fired " .. tostring(args.name)) end
-end }
+------------------------------------------------------------------------------------------
+-- Combat controller (one tick)
+------------------------------------------------------------------------------------------
+local C = BotCombatState or { lastDash = -10, lastSpecial = -10, lastCast = -10, lastAttack = -10,
+  lastPos = nil, lastMoveT = 0, stuckDir = nil, stuckUntil = 0, centroid = nil, nCentroid = 0 }
+BotCombatState = C
 
-local function heroXY()
-  local id = CurrentRun.Hero.ObjectId
-  local loc = GetLocation and GetLocation({ Id = id })
-  return loc
+function BotResetRoomState()
+  C.centroid = nil
+  C.nCentroid = 0
+  C.stuckUntil = 0
+  BotTelegraphs = {}
 end
 
-function BotSmoke()
+local function updateCentroid(x, y)
+  if C.centroid == nil then C.centroid = { x = x, y = y } C.nCentroid = 1 return end
+  C.nCentroid = math.min(C.nCentroid + 1, 400)
+  local w = 1 / C.nCentroid
+  C.centroid.x = C.centroid.x * (1 - w) + x * w
+  C.centroid.y = C.centroid.y * (1 - w) + y * w
+end
+
+local function angleTo(dx, dy) return math.deg(math.atan2(-dy, dx)) end
+
+function BotCombatTick(dt)
+  local h = heroId()
+  if not h then return false end
+  local enemies, hl = scanEnemies(h)
+  if #enemies == 0 then return false end
+  local now = _worldTime
+  updateCentroid(hl.X, hl.Y)
+  for _, en in ipairs(enemies) do updateCentroid(en.x, en.y) end
+
+  -- target: nearest (bosses preferred when nothing is very close)
+  local target = enemies[1]
+  for _, en in ipairs(enemies) do
+    if en.boss and target.d > P.MinDist then target = en break end
+  end
+
+  -- movement vector (world coords, +y down)
+  local mx, my = 0, 0
+  -- repulsion from crowd
+  for _, en in ipairs(enemies) do
+    if en.d < P.CrowdRadius and en.d > 1 then
+      local w = P.CrowdWeight * (P.CrowdRadius - en.d) / P.CrowdRadius
+      mx = mx - en.dx / en.d * w
+      my = my - en.dy / en.d * w
+    end
+  end
+  -- target spacing
+  if target.d > P.PreferredDist then
+    mx = mx + target.dx / target.d
+    my = my + target.dy / target.d
+  elseif target.d < P.MinDist then
+    mx = mx - target.dx / target.d * 1.2
+    my = my - target.dy / target.d * 1.2
+  else
+    -- strafe (perpendicular), direction flips occasionally
+    C.strafeSign = C.strafeSign or 1
+    if math.random() < 0.01 then C.strafeSign = -C.strafeSign end
+    mx = mx + (-target.dy / target.d) * P.StrafeWeight * C.strafeSign
+    my = my + (target.dx / target.d) * P.StrafeWeight * C.strafeSign
+  end
+  -- pull toward centroid
+  if C.centroid then
+    local cx, cy = C.centroid.x - hl.X, C.centroid.y - hl.Y
+    local cd = math.sqrt(cx * cx + cy * cy)
+    if cd > 150 then
+      mx = mx + cx / cd * P.CenterWeight
+      my = my + cy / cd * P.CenterWeight
+    end
+  end
+
+  -- stuck handling
+  if C.lastPos then
+    local moved = math.abs(hl.X - C.lastPos.X) + math.abs(hl.Y - C.lastPos.Y)
+    local wanted = math.abs(mx) + math.abs(my)
+    if moved > 4 or wanted < 0.2 then C.lastMoveT = now end
+    if now - C.lastMoveT > P.StuckTime and now > C.stuckUntil then
+      local a = math.random() * 2 * math.pi
+      C.stuckDir = { math.cos(a), math.sin(a) }
+      C.stuckUntil = now + 0.5
+      C.lastMoveT = now
+    end
+  end
+  C.lastPos = hl
+  if now < C.stuckUntil and C.stuckDir then
+    mx, my = C.stuckDir[1], C.stuckDir[2]
+  end
+
+  -- dodge: telegraphed attack close by, or contact
+  local wantDash = false
+  if now - C.lastDash > P.DashCooldown then
+    if enemies[1].d < P.ContactDashDist then wantDash = true end
+    if P.DodgeOnTelegraph then
+      for _, en in ipairs(enemies) do
+        local tg = BotTelegraphs[en.id]
+        if tg and not tg.dodged and tg.impact and (tg.impact - now) < P.DashLead and (tg.impact - now) > -0.15 and en.d < math.min(P.TelegraphDodgeDist, (tg.range or 300) + 150) then wantDash = true tg.dodged = true break end
+      end
+    end
+  end
+
+  local attackAngle = angleTo(target.dx, target.dy)
+  if wantDash then
+    -- dash away from the threat, perpendicular-ish to avoid lines
+    local a = angleTo(-target.dx, -target.dy) + (C.strafeSign or 1) * 35
+    stickAngle(a, 1)
+    press(BTN.A, 0.08)
+    C.lastDash = now
+  elseif target.d < P.AttackRange and now - C.lastAttack > P.AttackPulse * 1.5 then
+    stickAngle(attackAngle, 0.35)        -- face target (small step) then strike
+    press(BTN.X, P.AttackPulse)
+    C.lastAttack = now
+  elseif target.d < P.SpecialRange and now - C.lastSpecial > P.SpecialEvery then
+    stickAngle(attackAngle, 0.35)
+    press(BTN.Y, P.AttackPulse)
+    C.lastSpecial = now
+  elseif target.d < P.SpecialRange and now - C.lastCast > P.CastEvery and (CurrentRun.Hero.StoredAmmo == nil or true) then
+    stickAngle(attackAngle, 0.35)
+    press(BTN.B, P.AttackPulse)
+    C.lastCast = now
+  else
+    stick(mx, my)
+  end
+  padFlush()
+  return true
+end
+
+blog("Bot.lua v1 combat core loaded")
+
+------------------------------------------------------------------------------------------
+-- Navigation (out of combat only): engine pathfinding, same as the game's own cutscene walks
+------------------------------------------------------------------------------------------
+local N = BotNavState or { active = false }
+BotNavState = N
+function BotNavStop()
+  if N.active then
+    local h = heroId()
+    if h then Stop({ Id = h }) end
+    RemoveInputBlock({ Name = "BotNav" })
+    N.active = false
+  end
+end
+-- returns true when within dist of target
+function BotNavTo(id, dist)
+  local h = heroId()
+  local d = GetDistance({ Id = h, DestinationId = id })
+  if d <= dist then BotNavStop() return true end
+  local now = _worldTime
+  if not N.active or N.target ~= id or now - N.started > 6 then
+    BotNavStop()
+    release()
+    AddInputBlock({ Name = "BotNav" })
+    Move({ Id = h, DestinationId = id, SuccessDistance = math.max(30, dist * 0.6) })
+    N.active, N.target, N.started, N.lastD, N.lastProg = true, id, now, d, now
+  end
+  if d < N.lastD - 5 then N.lastD, N.lastProg = d, now end
+  if now - N.lastProg > 2.0 then
+    -- no progress: re-issue
+    BotNavStop()
+    N.failures = (N.failures or 0) + 1
+  end
+  return false
+end
+
+------------------------------------------------------------------------------------------
+-- Menus
+------------------------------------------------------------------------------------------
+local M = BotMenuState or { lastConfirm = -10, choosing = false }
+BotMenuState = M
+local RarityScore = { Common = 0, Rare = 10, Epic = 20, Heroic = 25, Legendary = 30, Duo = 35 }
+BotSlotScore = BotSlotScore or { Attack = 14, Special = 12, Dash = 9, Cast = 8, Call = 4 }
+BotGodScore = BotGodScore or { ZeusUpgrade = 8, AresUpgrade = 8, AthenaUpgrade = 7, PoseidonUpgrade = 6,
+  ArtemisUpgrade = 6, AphroditeUpgrade = 6, DemeterUpgrade = 5, DionysusUpgrade = 6 }
+
+local function slotOf(traitName)
+  local td = TraitData[traitName]
+  if not td then return nil end
+  if td.Slot == "Melee" then return "Attack" end
+  if td.Slot == "Secondary" then return "Special" end
+  if td.Slot == "Ranged" then return "Cast" end
+  if td.Slot == "Rush" then return "Dash" end
+  if td.Slot == "Shout" then return "Call" end
+  return nil
+end
+
+function BotScoreChoice(button, lootName)
+  local data = button.Data or {}
+  local name = data.Name or button.UpgradeName or "?"
+  local s = 0
+  s = s + (RarityScore[data.Rarity or "Common"] or 0)
+  if data.IsDuoBoon then s = s + 35 end
+  local slot = slotOf(name)
+  if slot then
+    local have = false
+    for _, t in pairs(CurrentRun.Hero.Traits or {}) do if slotOf(t.Name) == slot then have = true end end
+    s = s + (BotSlotScore[slot] or 0) * (have and 0.3 or 1)
+  end
+  s = s + (BotGodScore[lootName or ""] or 0) * 0.3
+  if data.TraitToReplace then s = s - 6 end
+  if BotP.BoonBonus and BotP.BoonBonus[name] then s = s + BotP.BoonBonus[name] end
+  return s, name
+end
+
+function BotHandleBoonMenu()
+  local screen = ScreenAnchors.ChoiceScreen
+  if not screen or not screen.Components or M.choosing then return end
+  local best, bestS, names = nil, -1e9, {}
+  local lootName = screen.LootName or (screen.Source and screen.Source.Name)
+  for i = 1, 3 do
+    local b = screen.Components["PurchaseButton" .. i]
+    if b and b.Data then
+      local sc, nm = BotScoreChoice(b, lootName)
+      table.insert(names, string.format("%s(%.0f)", nm, sc))
+      if sc > bestS then best, bestS = b, sc end
+    end
+  end
+  if best and screen.KeepOpen then
+    M.choosing = true
+    M.chooseT = _screenTime
+    blog("BOON pick " .. tostring(best.Data and best.Data.Name) .. " from " .. table.concat(names, " "))
+    BotRunLog("boon", (best.Data and best.Data.Name) or "?")
+    BotScreenPress(screen, best)
+  end
+end
+
+-- inject a button press into the game's own screen-input loop (same path as clicking)
+function BotScreenPress(screen, comp)
+  local n = "ScreenInput" .. (screen.Name or "")
+  NotifyResultsTable[n] = (type(comp) == "table") and comp.Id or comp
+  notifyExistingWaiters(n)
+end
+
+function BotHandleScreens()
+  BotNavStop()
+  pad.lx, pad.ly = 0, 0
+  local now = _screenTime
+  if M.choosing and (not ActiveScreens.BoonMenu or now - (M.chooseT or 0) > 3) then M.choosing = false end
+  if ActiveScreens.BoonMenu then
+    BotHandleBoonMenu()
+  elseif ActiveScreens.RunClear and ScreenAnchors.RunClear then
+    if now - M.lastConfirm > 1.0 then BotRunLog("runclear") BotScreenPress(ScreenAnchors.RunClear, "Cancel") M.lastConfirm = now end
+  elseif ActiveScreens.Dialog then
+    if now - M.lastConfirm > 0.35 then press(BTN.A, 0.08) M.lastConfirm = now end
+  elseif BotHandleOtherScreen and BotHandleOtherScreen(now) then
+    -- handled
+  else
+    if now - M.lastConfirm > 1.0 then
+      local names = {}
+      for k in pairs(ActiveScreens) do table.insert(names, k) end
+      blog("unknown screen(s): " .. table.concat(names, ","))
+      press(BTN.B, 0.08) M.lastConfirm = now
+    end
+  end
+  padFlush()
+end
+
+------------------------------------------------------------------------------------------
+-- Run log (for the orchestrator): one line per event
+------------------------------------------------------------------------------------------
+function BotRunLog(kind, a, b)
+  blog(string.format("EV %s %s %s depth=%s room=%s hp=%s/%s", kind, tostring(a or ""), tostring(b or ""),
+    tostring(CurrentRun and CurrentRun.RunDepthCache), tostring(CurrentRun and CurrentRun.CurrentRoom and CurrentRun.CurrentRoom.Name),
+    tostring(CurrentRun and CurrentRun.Hero and CurrentRun.Hero.Health), tostring(CurrentRun and CurrentRun.Hero and CurrentRun.Hero.MaxHealth)))
+end
+
+------------------------------------------------------------------------------------------
+-- Collecting rewards / using room objects
+------------------------------------------------------------------------------------------
+local Ign = { ChallengeSwitch = true, WellShop = true, SellTraitShop = true }
+local function alive(id) return IsAlive({ Id = id }) end
+local function useTarget(id, dist)
+  if BotNavTo(id, dist or 105) then
+    pad.lx, pad.ly = 0, 0
+    local now = _screenTime
+    if now - (BotUseState.lastPress or -10) > 0.8 then
+      BotUseState.lastPress = now
+      press(BTN.RB, 0.1)
+      padFlush()
+      return true
+    end
+    padFlush()
+  end
+  return false
+end
+
+BotShopPrefs = BotShopPrefs or { RoomRewardMaxHealthDrop = 60, StackUpgrade = 45, WeaponUpgrade = 50, Boon = 40,
+  RoomRewardHealDrop = 30, HermesUpgrade = 25 }
+
+local function shopValue(obj)
+  local nm = obj.Name or ""
+  if string.find(nm, "Upgrade") and LootData[nm] and LootData[nm].GodLoot then return BotShopPrefs.Boon end
+  if nm == "StackUpgrade" or nm == "WeaponUpgrade" or nm == "HermesUpgrade" then return BotShopPrefs[nm] end
+  if string.find(nm, "HealDrop") then
+    local hp = CurrentRun.Hero.Health / CurrentRun.Hero.MaxHealth
+    return hp < 0.6 and 70 or 5
+  end
+  for k, v in pairs(BotShopPrefs) do if string.find(nm, k) then return v end end
+  return 0
+end
+
+local U = BotUseState or { tries = {} }
+BotUseState = U
+function BotResetUse() U.tries = {} end
+
+function BotCollectTick()
+  local h = heroId()
+  local best, bestD = nil, 1e9
+  local function consider(id, obj)
+    if not alive(id) then return end
+    if (U.tries[id] or 0) > 6 then return end
+    if obj and Ign[obj.Name or ""] then return end
+    local d = GetDistance({ Id = h, DestinationId = id })
+    if d < bestD then best, bestD = id, d end
+  end
+  for id, obj in pairs(ActivatedObjects or {}) do
+    if not (obj and obj.Cost and obj.Cost > 0) then consider(id, obj) end
+  end
+  for id, obj in pairs(LootObjects or {}) do
+    if not obj.Cost or obj.Cost <= 0 then consider(id, obj) end
+  end
+  -- shop purchases
+  local store = CurrentRun.CurrentRoom.Store
+  if not best and store and store.SpawnedStoreItems then
+    local bv = 0
+    for _, it in pairs(store.SpawnedStoreItems) do
+      local id = it.ObjectId
+      local obj = (LootObjects and LootObjects[id]) or (ActivatedObjects and ActivatedObjects[id]) or it
+      if id and alive(id) and it.Cost and it.Cost <= CurrentRun.Money and (U.tries[id] or 0) <= 6 then
+        local v = shopValue(obj) - it.Cost * 0.05
+        if v > bv and v > 10 then best, bv = id, v end
+      end
+    end
+  end
+  if not best then return false end
+  if useTarget(best, 100) then
+    U.tries[best] = (U.tries[best] or 0) + 1
+    BotRunLog("use", tostring(best), tostring(((ActivatedObjects or {})[best] or (LootObjects or {})[best] or {}).Name))
+  end
+  return true
+end
+
+------------------------------------------------------------------------------------------
+-- Exit choice
+------------------------------------------------------------------------------------------
+BotDoorPrefs = BotDoorPrefs or { Boon = 50, StackUpgrade = 42, WeaponUpgrade = 48, RoomRewardMaxHealthDrop = 40,
+  Shop = 30, RoomRewardHealDrop = 10, HermesUpgrade = 30, TrialUpgrade = 35, Story = 15,
+  RoomRewardMoneyDrop = 18, RoomRewardMetaPointDrop = 5, GemDrop = 4, LockKeyDrop = 4, GiftDrop = 6 }
+
+function BotDoorScore(door)
+  local r = door.Room or {}
+  local t = r.ChosenRewardType or "?"
+  local s = BotDoorPrefs[t] or 10
+  local hp = CurrentRun.Hero.Health / CurrentRun.Hero.MaxHealth
+  if t == "Shop" then s = s + math.min(CurrentRun.Money, 300) / 10 + (hp < 0.5 and 15 or 0) end
+  if t == "Story" and hp < 0.5 then s = s + 10 end
+  if t == "RoomRewardMaxHealthDrop" and hp < 0.5 then s = s + 10 end
+  if r.Name and string.find(r.Name, "Fountain") and hp < 0.7 then s = s + 30 end
+  if BotP.DoorBonus and BotP.DoorBonus[t] then s = s + BotP.DoorBonus[t] end
+  return s, t
+end
+
+function BotExitTick()
+  local best, bestS, info = nil, -1e9, {}
+  for id, door in pairs(OfferedExitDoors or {}) do
+    if door.ReadyToUse and not door.HealthCost and not door.ShrinePointReq and alive(id) then
+      local sc, t = BotDoorScore(door)
+      table.insert(info, t .. "=" .. sc)
+      if sc > bestS then best, bestS = id, sc end
+    end
+  end
+  if not best then return false end
+  if U.chosenDoor ~= best then
+    U.chosenDoor = best
+    BotRunLog("door", tostring(OfferedExitDoors[best].Room and OfferedExitDoors[best].Room.Name), table.concat(info, ","))
+  end
+  if useTarget(best, 120) then
+    U.tries[best] = (U.tries[best] or 0) + 1
+  end
+  return true
+end
+
+------------------------------------------------------------------------------------------
+-- Main loop
+------------------------------------------------------------------------------------------
+BotEnabled = (BotFlags.Autopilot ~= false) and not (BotFlags.AutoStart and not BotEpisodeRun)
+BotLoopGen = (BotLoopGen or 0) + 1
+local myGen = BotLoopGen
+
+function BotStep()
+  if not CurrentRun or not CurrentRun.Hero or not CurrentRun.Hero.ObjectId then return "nohero" end
+  local hero = CurrentRun.Hero
+  if hero.IsDead or hero.HandlingDeath then BotNavStop() release() return "dead" end
+  if next(ActiveScreens or {}) then BotHandleScreens() return "menu" end
+  if not N.active and not IsInputAllowed({}) then release() return "blocked" end
+  local enemies = scanEnemies(hero.ObjectId)
+  if #enemies > 0 then
+    BotNavStop()
+    BotCombatTick()
+    return "combat"
+  end
+  local enc = CurrentRun.CurrentRoom.Encounter
+  if enc and enc.InProgress and not enc.Completed then
+    -- encounter waiting for the hero to advance: walk toward the exits through the arena
+    U.waitSince = U.waitSince or _worldTime
+    if _worldTime - U.waitSince > 1.0 then
+      local far, fd = nil, -1
+      for id, door in pairs(OfferedExitDoors or {}) do
+        local d = GetDistance({ Id = hero.ObjectId, DestinationId = id })
+        if d > fd then far, fd = id, d end
+      end
+      if far then BotNavTo(far, 250) return "advance" end
+    end
+    release()
+    return "waitspawn"
+  end
+  U.waitSince = nil
+  if BotCollectTick() then return "collect" end
+  if BotExitTick() then return "exit" end
+  BotNavStop()
+  release()
+  return "idle"
+end
+
+function BotMainLoop(gen)
+  local lastState, lastRoom = nil, nil
+  while gen == BotLoopGen do
+    if BotEnabled then
+      local room = CurrentRun and CurrentRun.CurrentRoom and CurrentRun.CurrentRoom.Name
+      if room ~= lastRoom then
+        lastRoom = room
+        BotNavStop()
+        BotResetRoomState()
+        BotResetUse()
+        U.chosenDoor = nil
+        BotRunLog("room", room)
+      end
+      if _screenTime - (U.lastProgT or 0) > 10 then
+        U.lastProgT = _screenTime
+        local en = (CurrentRun and CurrentRun.Hero and CurrentRun.Hero.ObjectId) and scanEnemies(CurrentRun.Hero.ObjectId) or {}
+        local sig = #en .. ":" .. tostring(CurrentRun and CurrentRun.Hero and CurrentRun.Hero.Health) .. ":" .. tostring(lastState)
+        if en[1] then sig = sig .. ":" .. tostring(en[1].hp) end
+        if sig ~= U.lastSig then U.lastSig = sig BotRunLog("prog", lastState, #en) end
+      end
+      local ok, st = pcall(BotStep)
+      if not ok then blog("BotStep error: " .. tostring(st)) st = "error" BotNavStop() release() end
+      if st ~= lastState then lastState = st end
+    end
+    waitScreenTime(0.016)
+  end
+end
+thread(BotMainLoop, myGen)
+blog("Bot main loop started gen=" .. myGen .. " enabled=" .. tostring(BotEnabled))
+
+------------------------------------------------------------------------------------------
+-- Episode control: courtyard setup (weapon, seed, sim speed, recording) and run end
+------------------------------------------------------------------------------------------
+if not BotOrigAdjustSim then BotOrigAdjustSim = AdjustSimulationSpeed end
+function AdjustSimulationSpeed(args)
+  local a = {}
+  for k, v in pairs(args or {}) do a[k] = v end
+  a.Fraction = (a.Fraction or 1) * (BotP.SimSpeed or 1)
+  return BotOrigAdjustSim(a)
+end
+
+function BotEquipWeapon(name)
+  if CurrentRun.Hero.Weapons[name] then return true end
+  for id, obj in pairs(MapState.ActiveObstacles or {}) do
+    if obj.Name == name then
+      blog("equipping " .. name)
+      PickupWeaponKit(obj)
+      return true
+    end
+  end
+  blog("weapon kit not found: " .. tostring(name))
+  return false
+end
+
+function BotStartEpisode()
+  if BotEpisodeStarted then return end
+  BotEpisodeStarted = true
+  wait(1.0)
+  -- any input releases death-loop camera waits
+  BotEquipWeapon(BotP.Weapon)
+  wait(1.5)
+  if BotFlags.Seed then
+    NextSeeds = NextSeeds or {}
+    NextSeeds[1] = BotFlags.Seed
+  end
+  if BotFlags.Record then BotNative_Record("start", BotFlags.Record, BotFlags.RecordFps or 30, BotFlags.RecordEvery or 2) end
+  BotRunLog("episode_start", BotP.Weapon, tostring(BotFlags.Seed))
+  BotEpisodeT0 = BotNative_Time()
+  local oldRun = CurrentRun
+  thread(StartOver)
+  while CurrentRun == oldRun do wait(0.1) end
+  BotEpisodeRun = CurrentRun
+  BotEnabled = true
   wait(3.0)
-  local id = CurrentRun.Hero.ObjectId
-  blog("smoke start map=" .. GetMapName({}) .. " hero=" .. tostring(id))
-  BotNative_Record("start", BotDataRoot .. "/smoke.mp4", 30, 2)
-  for _, dir in ipairs({ {1,0}, {0,1}, {-1,0}, {0,-1} }) do
-    BotPad(dir[1], dir[2])
-    wait(1.0)
-    local l = GetLocation({ Id = id }) or {}
-    blog(string.format("stick %d,%d -> loc x=%s y=%s", dir[1], dir[2], tostring(l.X), tostring(l.Y)))
-  end
-  BotPad(0, 0)
-  for name, bit in pairs(B) do
-    BotPad(0, 0, 0, 0, -1, -1, 2 ^ bit) wait(0.15)
-    BotPad(0, 0) wait(0.6)
-    blog("pressed " .. name)
-  end
-  BotPad(0,0,0,0, 1, -1) wait(0.3) BotPad(0,0) wait(0.5) blog("pressed LT")
-  BotPad(0,0,0,0, -1, 1) wait(0.3) BotPad(0,0) wait(0.5) blog("pressed RT")
-  BotNative_Record("stop")
-  wait(0.5)
-  blog("smoke done frames=" .. tostring(BotNative_RecFrames()))
+  AdjustSimulationSpeed({ Fraction = 1.0, LerpTime = 0 })
 end
 
 OnAnyLoad{ function(args)
-  blog("onload " .. tostring(args.name))
-  if args.name == "RoomPreRun" and not BotSmokeStarted then
-    BotSmokeStarted = true
-    thread(BotSmoke)
+  if args.name == "RoomPreRun" and BotFlags.AutoStart then thread(BotStartEpisode) end
+  if args.name == "DeathArea" and BotEpisodeRun and not BotEpisodeEnded then
+    BotEpisodeEnded = true
+    BotRunLog("runend", "dead", string.format("%.0f", BotNative_Time() - (BotEpisodeT0 or 0)))
   end
+  if BotEpisodeStarted then AdjustSimulationSpeed({ Fraction = 1.0, LerpTime = 0 }) end
 end }
-BotNative_Record("start", BotDataRoot .. "/boot.ts", 10, 6)
+
+-- win detection
 thread(function()
-  for i = 1, 20 do
-    waitScreenTime(1.0)
-    blog(string.format("tick world=%.2f screen=%.2f", _worldTime or -1, _screenTime or -1))
+  while true do
+    if BotEpisodeRun and not BotEpisodeEnded and CurrentRun == BotEpisodeRun and CurrentRun.Cleared then
+      BotEpisodeEnded = true
+      BotRunLog("runend", "win", string.format("%.0f", BotNative_Time() - (BotEpisodeT0 or 0)))
+    end
+    waitScreenTime(0.5)
   end
 end)
-blog("Bot.lua loaded (smoke)")

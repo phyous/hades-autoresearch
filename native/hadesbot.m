@@ -194,6 +194,7 @@ static int l_snap(lua_State *L) {
   snprintf(g_snap_path, sizeof g_snap_path, "%s", p ? p : "/tmp/hades_snap.png");
   g_snap_requested = 1; return 0;
 }
+static int l_frames(lua_State *L) { p_pushnumber(L, (double)g_frame_counter); return 1; }
 static int l_recframes(lua_State *L) { p_pushnumber(L, (double)g_frames_written); return 1; }
 
 static void resolve_syms(void);
@@ -206,7 +207,7 @@ static void register_lua(void) {
   if (!L) return;
   struct { const char *n; lua_CFunction f; } fns[] = {
     {"BotNative_Log", l_log}, {"BotNative_Time", l_time}, {"BotNative_Pad", l_pad},
-    {"BotNative_Record", l_record}, {"BotNative_Snap", l_snap}, {"BotNative_RecFrames", l_recframes},
+    {"BotNative_Record", l_record}, {"BotNative_Snap", l_snap}, {"BotNative_RecFrames", l_recframes}, {"BotNative_Frames", l_frames},
   };
   for (unsigned i = 0; i < sizeof fns / sizeof fns[0]; i++) { p_pushcclosure(L, fns[i].f, 0); p_setglobal(L, fns[i].n); }
   ensure_pad();
