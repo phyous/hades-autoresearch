@@ -91,3 +91,7 @@
   at the hero's *current* position. Also found: Trials of the Gods stalled (encounter waits for a boon pick).
 - **H14 (r19):** keep circling at full speed for 4.5s after any lightning/chase attack; collect before
   waiting in trial rooms.
+- **r19_keepmoving:** see summary; remaining stalls: exit nav >2 min without fallback, a Nectar pickup that never
+  registers (blocks exits), Asphodel reprieve fountain. God Mode chain1/chain3 reached Elysium (level 6 = 32% DR).
+- **H15 (r20):** use_fallback (HandleLootPickup / PurchaseConsumableItem after 5 presses within 450u) and exit
+  fallback after 30s in the exit state regardless of distance.

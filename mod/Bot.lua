@@ -417,6 +417,25 @@ function BotSafeDirection(hl, vx, vy, look)
   return best[1] * m, best[2] * m
 end
 
+-- traps (arrow/phalanx/dart) fire through RemoteAttack -> FireWeaponFromUnit, bypassing AttackerFireWeapon
+if not BotOrigFWFU then BotOrigFWFU = FireWeaponFromUnit end
+function FireWeaponFromUnit(args)
+  local e = args and args.Id and ActiveEnemies and ActiveEnemies[args.Id]
+  if e and e.Name and string.find(e.Name, "Trap") and CurrentRun and CurrentRun.Hero and CurrentRun.Hero.ObjectId then
+    local hid = CurrentRun.Hero.ObjectId
+    local l, hl = GetLocation({ Id = args.Id }), GetLocation({ Id = hid })
+    if l and hl and l.X and hl.X then
+      local dd = math.sqrt((hl.X - l.X) ^ 2 + (hl.Y - l.Y) ^ 2)
+      if dd < 1600 then
+        BotDangers = BotDangers or {}
+        table.insert(BotDangers, { x = hl.X, y = hl.Y, r = 160, t0 = _worldTime, t1 = _worldTime + math.min(1.5, dd / 900 + 0.1),
+          sx = l.X, sy = l.Y, lob = false, id = args.Id })
+      end
+    end
+  end
+  return BotOrigFWFU(args)
+end
+
 ------------------------------------------------------------------------------------------
 -- Combat controller (one tick)
 ------------------------------------------------------------------------------------------
@@ -977,6 +996,7 @@ function BotCollectTick()
     if not alive(id) then return end
     if (U.tries[id] or 0) > 6 then return end
     if obj and Ign[obj.Name or ""] then return end
+    if U.fallbackDone and U.fallbackDone[id] then return end
     local d = GetDistance({ Id = h, DestinationId = id })
     if d < bestD then best, bestD = id, d end
   end
@@ -1004,6 +1024,26 @@ function BotCollectTick()
     end
   end
   if not best then return false end
+  -- interaction fallback: after repeated presses next to a pickup that won't register (ledges, odd
+  -- collision), invoke the same handler the Use button triggers (logged as use_fallback)
+  if (U.tries[best] or 0) >= 5 and not U.fallbackDone then U.fallbackDone = {} end
+  if (U.tries[best] or 0) >= 5 and not U.fallbackDone[best] then
+    local obj = (ActivatedObjects or {})[best] or (LootObjects or {})[best]
+    local d = GetDistance({ Id = h, DestinationId = best })
+    if obj and d < 450 then
+      U.fallbackDone[best] = true
+      BotNavStop()
+      if LootObjects and LootObjects[best] and obj.UpgradeOptions then
+        BotRunLog("use_fallback", "loot", tostring(obj.Name))
+        thread(HandleLootPickup, CurrentRun, obj)
+        return true
+      elseif obj.Name and not string.find(obj.Name, "Fountain") and not string.find(obj.Name, "NPC") then
+        BotRunLog("use_fallback", "consumable", tostring(obj.Name))
+        thread(PurchaseConsumableItem, CurrentRun, obj, { triggeredById = best, AttachedTable = obj })
+        return true
+      end
+    end
+  end
   if useTarget(best, 100) then
     U.tries[best] = (U.tries[best] or 0) + 1
     BotRunLog("use", tostring(best), tostring(((ActivatedObjects or {})[best] or (LootObjects or {})[best] or {}).Name or (BotStoreItems[best] or {}).name))
@@ -1069,7 +1109,8 @@ function BotExitTick()
     U.exitBurn = (U.exitBurn or 0) + 1
   end
   if (U.exitBurn or 0) >= 6 then U.tries[best] = math.max(U.tries[best] or 0, 4) end
-  if (U.tries[best] or 0) >= 4 or (_worldTime - U.doorSince > 20 and GetDistance({ Id = heroId(), DestinationId = best }) < 900) then
+  if (U.tries[best] or 0) >= 4 or (_worldTime - U.doorSince > 20 and GetDistance({ Id = heroId(), DestinationId = best }) < 900)
+     or _worldTime - U.doorSince > 30 then
     if not U.fallbackT or _worldTime - U.fallbackT > 8 then
       U.fallbackT = _worldTime
       BotNavStop()
@@ -1166,6 +1207,7 @@ function BotMainLoop(gen)
         U.fallbackT = nil
         U.cerberusDone, U.cerberusTries = nil, nil
         U.exitBurn = nil
+        U.fallbackDone = nil
         BotRunLog("room", room)
       end
       if _screenTime - (U.lastProgT or 0) > 10 then
