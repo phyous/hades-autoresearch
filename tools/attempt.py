@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import episode, evaluate
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.expanduser("~/workspace/hades-autoresearch-data/attempts")
+OUT = None
 
 def main():
     ap = argparse.ArgumentParser()
@@ -21,7 +21,11 @@ def main():
     ap.add_argument("--bot-file", default=None)
     ap.add_argument("--max-episodes", type=int, default=100)
     ap.add_argument("--inst-base", type=int, default=60)
+    ap.add_argument("--all", action="store_true", help="keep going after a win (full test-set metrics)")
+    ap.add_argument("--name", default="attempts")
     a = ap.parse_args()
+    global OUT
+    OUT = os.path.expanduser(f"~/workspace/hades-autoresearch-data/{a.name}")
     os.makedirs(OUT, exist_ok=True)
     params = json.loads(a.params_json)
     bot_file = os.path.join(OUT, "Bot.lua")
@@ -46,7 +50,7 @@ def main():
             log.write(f"{time.strftime('%H:%M:%S')}\t{seed}\t{sc['result']}\t{sc['rooms']}\t{sc['bosses']}\t{sc['last_room']}\n"); log.flush()
         print(f"seed {seed}: {sc}", flush=True)
         if sc["win"]:
-            stop.set()
+            if not a.all: stop.set()
             print(f"WIN seed {seed} -> {rec}", flush=True)
         elif os.path.exists(rec):
             os.remove(rec)

@@ -697,9 +697,19 @@ function BotCombatTick(dt)
   end
 
   local attackAngle = angleTo(target.dx, target.dy)
+  -- aiming nudges the hero toward the target; in lava rooms only nudge if the cells ahead are not lava
+  local function aim(mag)
+    if BotRoomHasLava() then
+      local ar = math.rad(attackAngle)
+      for _, dd in ipairs({ 50, 110 }) do
+        if BotLavaAt(lkey(hl.X + math.cos(ar) * dd, hl.Y - math.sin(ar) * dd)) then stick(0, 0) return end
+      end
+    end
+    stickAngle(attackAngle, mag)
+  end
   local threatened = math.abs(mx) + math.abs(my) > 1.6
   if now < C.lastAttack and not wantDash then
-    stickAngle(attackAngle, 0.3)   -- keep aiming during a burst / charge
+    aim(0.3)   -- keep aiming during a burst / charge
     padFlush()
     return true
   end
@@ -715,7 +725,7 @@ function BotCombatTick(dt)
     press(BTN.A, 0.08)
     C.lastDash = now
   elseif not threatened and target.d < atkR and now - C.lastAttack > P.AttackPulse * 1.5 then
-    stickAngle(attackAngle, 0.35)        -- face target (small step) then strike
+    aim(0.35)        -- face target (small step) then strike
     if P.HoldAttack then
       press(BTN.X, P.AttackBurst)          -- rail: hold to fire a burst
       C.lastAttack = now + P.AttackBurst
@@ -727,11 +737,11 @@ function BotCombatTick(dt)
       C.lastAttack = now
     end
   elseif target.d < specR and now - C.lastSpecial > P.SpecialEvery then
-    stickAngle(attackAngle, 0.35)
+    aim(0.35)
     press(BTN.Y, P.AttackPulse)
     C.lastSpecial = now
   elseif target.d < P.SpecialRange and now - C.lastCast > P.CastEvery then
-    stickAngle(attackAngle, 0.35)
+    aim(0.35)
     press(BTN.B, P.AttackPulse)
     C.lastCast = now
   else

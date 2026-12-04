@@ -130,3 +130,8 @@
   used known-safe cells (sparse there) so it fell back to engine pathing through lava.
 - **H20 (r29):** A* may cross unexplored cells (cost 2.5) but never known lava (bounded search box); aggro HP-progress
   ignores invulnerable enemies (Hydra phases) and never unlocks lava-crossing in boss rooms.
+- **r29_astar2:** **42.9 (best)**, 19 boss kills, **one no-assist run reached Hades (D_Boss01)**.
+- **God Mode track: two wins** — chain3 seed 10306 (58 rooms, level 23 = 66% DR) and chain1 seed 10308 (57 rooms).
+  Both recorded; video = chain3_seed10306.
+- **Locked final test (no God Mode):** seeds 20000-20031 (fresh; 9000+ were consumed by the God Mode chains), policy =
+  current mod/Bot.lua (r29 + lava-safe aim nudges), all episodes recorded, losers deleted.
