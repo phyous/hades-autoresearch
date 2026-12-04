@@ -7,3 +7,6 @@
 native/*.dylib
 __pycache__/
 runs/
+
+# demo videos are committed on purpose (each < 100 MB)
+!media/*.mp4
