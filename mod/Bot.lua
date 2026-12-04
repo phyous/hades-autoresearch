@@ -11,16 +11,16 @@ BotDefaultParams = {
   Weapon = "ShieldWeapon",
   SimSpeed = 1.0,
   -- spacing
-  PreferredDist = 330,     -- desired distance to current target
-  MinDist = 210,           -- closer than this to any enemy -> back off
-  CrowdRadius = 420,       -- enemies within this push us away
+  PreferredDist = 620,     -- desired distance to current target (kiting; shield throw does the work)
+  MinDist = 420,           -- closer than this to any enemy -> back off
+  CrowdRadius = 550,       -- enemies within this push us away
   CrowdWeight = 1.0,
   CenterWeight = 0.35,     -- pull toward the arena centroid (avoid corners)
-  StrafeWeight = 0.55,     -- circle the target when in band
+  StrafeWeight = 0.9,      -- circle the target when in band
   -- attacks
-  AttackRange = 260,       -- melee reach for X
-  SpecialRange = 900,      -- ranged special (shield throw / spear throw / rail bomb)
-  SpecialEvery = 1.1,      -- seconds between specials
+  AttackRange = 150,       -- melee reach for X (only when cornered)
+  SpecialRange = 1100,     -- ranged special (shield throw / spear throw / rail bomb)
+  SpecialEvery = 0.75,     -- seconds between specials
   CastEvery = 2.0,
   AttackPulse = 0.12,
   -- dodging
@@ -36,13 +36,13 @@ BotDefaultParams = {
   ThreatWeight = 1.6,      -- backpedal strength during a close windup
   SidestepTime = 0.7,      -- seconds to sidestep after a ranged enemy fires at us
   SidestepWeight = 1.4,
-  DangerWeight = 2.2,
+  DangerWeight = 1.6,
   DangerDash = true,
   ProjSpeed = 650,
   HazardRadius = 170,
   HazardWeight = 2.0,
   -- shield block (hold Attack = frontal block, release = Bull Rush)
-  EnableBlock = true,
+  EnableBlock = false,     -- measured: blocking raised Tartarus dmg/room 13 -> 29
   BlockWindow = 0.55,      -- block ranged shots fired within this window
   BlockHold = 0.5,         -- keep blocking this long after the last threat
   BlockMinDist = 280,
@@ -224,6 +224,8 @@ BotCombatState = C
 function BotResetRoomState()
   C.centroid = nil
   C.nCentroid = 0
+  C.lastHpSum = nil
+  C.lastDmgT = nil
   C.stuckUntil = 0
   BotTelegraphs = {}
 end
@@ -247,12 +249,21 @@ function BotCombatTick(dt)
   updateCentroid(hl.X, hl.Y)
   for _, en in ipairs(enemies) do updateCentroid(en.x, en.y) end
 
+  -- aggression fallback: if enemies' total HP hasn't dropped for a while, close in and melee
+  local hpSum = 0
+  for _, en in ipairs(enemies) do hpSum = hpSum + (en.hp or 0) end
+  if C.lastHpSum == nil or hpSum < C.lastHpSum - 0.5 then C.lastDmgT = now end
+  C.lastHpSum = hpSum
+  local aggro = now - (C.lastDmgT or now) > (P.AggroAfter or 4.0)
+  local prefD, minD, atkR = P.PreferredDist, P.MinDist, P.AttackRange
+  if aggro then prefD, minD, atkR = 140, 60, 260 end
+
   -- target: nearest (bosses preferred when nothing is very close)
   local target = nil
   for _, en in ipairs(enemies) do if not en.inv then target = en break end end
   target = target or enemies[1]
   for _, en in ipairs(enemies) do
-    if en.boss and not en.inv and target.d > P.MinDist then target = en break end
+    if en.boss and not en.inv and target.d > minD then target = en break end
   end
 
   -- movement vector (world coords, +y down)
@@ -260,16 +271,16 @@ function BotCombatTick(dt)
   -- repulsion from crowd
   for _, en in ipairs(enemies) do
     if en.d < P.CrowdRadius and en.d > 1 then
-      local w = P.CrowdWeight * (P.CrowdRadius - en.d) / P.CrowdRadius
+      local w = P.CrowdWeight * (P.CrowdRadius - en.d) / P.CrowdRadius * (aggro and 0.2 or 1)
       mx = mx - en.dx / en.d * w
       my = my - en.dy / en.d * w
     end
   end
   -- target spacing
-  if target.d > P.PreferredDist then
+  if target.d > prefD then
     mx = mx + target.dx / target.d
     my = my + target.dy / target.d
-  elseif target.d < P.MinDist then
+  elseif target.d < minD then
     mx = mx - target.dx / target.d * 1.2
     my = my - target.dy / target.d * 1.2
   else
@@ -398,7 +409,7 @@ function BotCombatTick(dt)
         local f = BotFires[en.id]
         if f and (f.target == nil or f.target == h) and now - f.t < P.BlockWindow + (f.dur or 0) then bf = en break end
         for _, dz in ipairs(BotDangers or {}) do
-          if dz.id == en.id and not dz.lob and now < dz.t1 + 0.1 then bf = en break end
+          if dz.id == en.id and not dz.lob and dz.t1 - now < 0.45 and now < dz.t1 + 0.1 then bf = en break end
         end
         if bf then break end
         local tg = BotTelegraphs[en.id]
@@ -433,7 +444,7 @@ function BotCombatTick(dt)
     stickAngle(a, 1)
     press(BTN.A, 0.08)
     C.lastDash = now
-  elseif not threatened and target.d < P.AttackRange and now - C.lastAttack > P.AttackPulse * 1.5 then
+  elseif not threatened and target.d < atkR and now - C.lastAttack > P.AttackPulse * 1.5 then
     stickAngle(attackAngle, 0.35)        -- face target (small step) then strike
     if P.HoldAttack then
       press(BTN.X, P.AttackBurst)          -- rail: hold to fire a burst
@@ -445,7 +456,7 @@ function BotCombatTick(dt)
       press(BTN.X, P.AttackPulse)
       C.lastAttack = now
     end
-  elseif not threatened and target.d < P.SpecialRange and now - C.lastSpecial > P.SpecialEvery then
+  elseif target.d < P.SpecialRange and now - C.lastSpecial > P.SpecialEvery then
     stickAngle(attackAngle, 0.35)
     press(BTN.Y, P.AttackPulse)
     C.lastSpecial = now

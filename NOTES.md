@@ -39,3 +39,16 @@
 - **H5 (r06):** danger zones = our position at enemy fire time until estimated arrival (lob 1.2s; straight d/650);
   move away (perpendicular for straight shots), dash if still inside at arrival; shield block window extended
   to arrival; defensive boon priorities (Athena dash etc.).
+- **r06_dangerzones:** REGRESSION 11.0 (vs 20.3): 6/16 combat stalls — danger zones + block made the bot block
+  turrets forever and never attack. Fix (r07): block only in the last 0.45s before arrival, allow the shield
+  throw while threatened, DangerWeight 1.6.
+- **Noise check:** r05 policy re-run (r05b) scored 14.5 vs 20.3 → ±5 noise at 16 seeds (boss kills dominate).
+  Switched the decision metric to **Tartarus non-boss damage taken per room** (much steadier):
+  r02 13.1 → r03 (shield block added) 29.2 → r04-r07 25-30. **The block has been hurting since r03.**
+  Kite params (r09, partial n=7): 13.5. 1x sim speed (r08, partial n=5): 38.6 → not better, stopped.
+- **H6 (r10):** kiting + EnableBlock=false.
+- **r09_kite** (block still on): 14.5, Tartarus dmg/room 15.6 but 5/16 *RoomOpening combat stalls* (kites forever,
+  never finishes the last enemy). **r10_kite_noblock**: 18.9, dmg/room 15.3, no stalls; deaths now at Furies
+  (A_Boss01 x4, A_Boss02 x2, A_Boss03 x1).
+- **H7 (r11):** new defaults = kite + no block + aggression fallback (close in to melee if enemy HP hasn't dropped
+  for 4s) + danger zones + defensive boon bonuses.

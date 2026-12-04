@@ -47,6 +47,8 @@ def main():
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--sim", type=float, default=3.0)
     ap.add_argument("--max-min", type=float, default=40)
+    ap.add_argument("--inst-base", type=int, default=0)
+    ap.add_argument("--bot-file", default=None, help="use this Bot.lua instead of mod/Bot.lua")
     a = ap.parse_args()
     params = {}
     if a.params: params = json.load(open(a.params))
@@ -56,9 +58,9 @@ def main():
     json.dump({"params": params, "seeds": seeds, "sim": a.sim}, open(os.path.join(out_dir, "config.json"), "w"), indent=1)
     import subprocess, shutil
     bot_file = os.path.join(out_dir, "Bot.lua")
-    shutil.copy(os.path.join(ROOT, "mod", "Bot.lua"), bot_file)
+    shutil.copy(a.bot_file or os.path.join(ROOT, "mod", "Bot.lua"), bot_file)
     subprocess.run([os.path.join(ROOT, "tools", "install_mod.sh")], check=True, capture_output=True)
-    free = list(range(1, a.workers + 1))
+    free = list(range(a.inst_base + 1, a.inst_base + a.workers + 1))
     import threading
     lock = threading.Lock()
     def job(seed):
