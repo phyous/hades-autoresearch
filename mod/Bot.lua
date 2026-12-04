@@ -479,7 +479,12 @@ function BotCombatTick(dt)
   local aggro = now - (C.lastDmgT or now) > (P.AggroAfter or 4.0)
   local prefD, minD, atkR = P.PreferredDist, P.MinDist, P.AttackRange
   if BotRoomHasLava() then prefD, minD = P.LavaPreferredDist or 400, P.LavaMinDist or 280 end
-  if aggro then prefD, minD, atkR = 140, 60, 260 end
+  local specR = P.SpecialRange
+  if aggro then
+    prefD, minD, atkR, specR = 140, 60, 260, 1600
+    -- long stalemate (targets across lava): allow crossing lava while healthy
+    if now - (C.lastDmgT or now) > 8 and CurrentRun.Hero.Health / CurrentRun.Hero.MaxHealth > 0.5 then C.lavaOkUntil = now + 3 end
+  end
 
   -- target: nearest (bosses preferred when nothing is very close)
   local target = nil
@@ -706,7 +711,7 @@ function BotCombatTick(dt)
       press(BTN.X, P.AttackPulse)
       C.lastAttack = now
     end
-  elseif target.d < P.SpecialRange and now - C.lastSpecial > P.SpecialEvery then
+  elseif target.d < specR and now - C.lastSpecial > P.SpecialEvery then
     stickAngle(attackAngle, 0.35)
     press(BTN.Y, P.AttackPulse)
     C.lastSpecial = now
@@ -715,7 +720,8 @@ function BotCombatTick(dt)
     press(BTN.B, P.AttackPulse)
     C.lastCast = now
   else
-    local sx, sy = BotSafeDirection(hl, mx, my, 160)
+    local sx, sy = mx, my
+    if not (C.lavaOkUntil and now < C.lavaOkUntil) then sx, sy = BotSafeDirection(hl, mx, my, 160) end
     stick(sx, sy)
   end
   padFlush()

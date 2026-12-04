@@ -99,3 +99,6 @@
   B_Boss01 (Hydra) x3, B_Story01 x2, B_Shop01 x2.
 - r21 (lava-accept for blocking objects, lava-NPC skip, Hydra Touchdown as lob, trap zones) — rerun after a
   harness bug (pkill matched its own shell) killed the first attempt.
+- **r21_lavablock:** see summary; all runs beat Fury 1; new Asphodel stall: aggro vs Burrowers across lava
+  (out of throw range, planner refuses lava). Fix (r22): aggro throws to 1600u; after 8s aggro stalemate at >50% HP,
+  allow lava crossing for 3s.
